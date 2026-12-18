@@ -11,7 +11,7 @@ See <a href="https://github.com/qBioTurin/FORGE4FLAME/blob/main/UserGuide.pdf">u
 # Branches
 F4F is available in two versions, corresponding to the two branches of the repository: version 1 accompanies the original published paper; version 2 is the current development branch and is the paper under review.
 
-• **Version 1 of F4F** — branch **f4fv1.0** · published paper <a href="https://www.sciencedirect.com/science/article/pii/S1569190X25001406">here</a> 
+• **Version 1 of F4F** — branch **f4fv1.0** · published paper <a href="https://www.sciencedirect.com/science/article/pii/S1569190X25001406">here</a>. The **School** branch can be used to reproduce the paper's results.
 
 • **Version 2 of F4F** — branch **main** · paper under review
 
