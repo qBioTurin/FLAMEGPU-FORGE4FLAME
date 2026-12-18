@@ -61,12 +61,26 @@ COMP_CAP=$(nvidia-smi --query-gpu=compute_cap --format=csv | sed -n 2p | sed -r 
 set -- "${POSITIONAL_ARGS[@]}"  # Restore positional parameters
 
 # Create the build directory and change into it
-mkdir -p build && cd build
+mkdir -p build
 
+CACHE_FILE="build/CMakeCache.txt"
+SOURCE_DIR="$(pwd)"
+if [ -f "$CACHE_FILE" ]; then
+  CACHED_SOURCE_DIR="$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$CACHE_FILE")"
+  if [ -n "$CACHED_SOURCE_DIR" ] && [ "$CACHED_SOURCE_DIR" != "$SOURCE_DIR" ]; then
+    echo "CMake cache was created for '$CACHED_SOURCE_DIR'; reconfiguring for '$SOURCE_DIR'."
+    rm -rf build
+    mkdir -p build
+  fi
+fi
+
+cd build
+
+#-DCMAKE_CUDA_FLAGS="--fdevice-time-trace="
 # Configure CMake from the command line passing configure-time options. 
-cmake .. -DCMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_ARCHITECTURES=$COMP_CAP -DFLAMEGPU_SEATBELTS=OFF -DCHECKPOINT=$CHECKPOINT_SIMULATION -DFLAMEGPU_VISUALISATION=$VISUALISATION -DDEBUG=$DEBUG
+cmake .. -DCMAKE_CUDA_COMPILER=/usr/local/cuda/bin/nvcc -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CUDA_ARCHITECTURES=$COMP_CAP -DFLAMEGPU_SEATBELTS=OFF -DCHECKPOINT=$CHECKPOINT_SIMULATION -DFLAMEGPU_VISUALISATION=$VISUALISATION -DDEBUG=$DEBUG
 
 #  Build the required targets. In this case all targets
-cmake --build . --target all -j8
+cmake --build . --target all -j8 
 
 cd ..

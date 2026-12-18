@@ -86,14 +86,15 @@ for input_file in *.csv; do
             mapping[3] = "AEROSOL"
             mapping[4] = "INFO"
             mapping[5] = "DEBUG"
-            mapping[6] = "TEMPORARY_DEBUG"
+            mapping[6] = "COUNTERS"
 
             # Define the expected number of columns for each category
-            expected["AGENT_POSITION_AND_STATUS"] = 9
+            expected["AGENT_POSITION_AND_STATUS"] = 10
             expected["CONTACT"] = 6
             expected["CONTACTS_MATRIX"] = 6
             expected["AEROSOL"] = 5
             expected["INFO"] = 4
+            expected["COUNTERS"] = 8
         }
         {
             col1 = $1
@@ -141,6 +142,6 @@ for input_file in *.csv; do
     fi
 done
 
-rm simulation.csv
+# rm simulation.csv
 
 cd ../..

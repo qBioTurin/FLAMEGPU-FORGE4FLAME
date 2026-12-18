@@ -2,18 +2,50 @@
 #include "model_functions.h"
 #include "agent_functions.cuh"
 #include "host_functions.cuh"
+#include "movement_submodule.cuh"
 
 using namespace std;
 using namespace flamegpu;
 using namespace host_functions;
 
 // Define model's agents pedestrian functions
-void define_pedestrian_functions(AgentDescription& pedestrian){    
-    AgentFunctionDescription CUDAInitContagionScreeningEventsAndMovePedestrian_fn = pedestrian.newFunction("CUDAInitContagionScreeningEventsAndMovePedestrian", CUDAInitContagionScreeningEventsAndMovePedestrian);
-    CUDAInitContagionScreeningEventsAndMovePedestrian_fn.setMessageInput("room_location");
-    CUDAInitContagionScreeningEventsAndMovePedestrian_fn.setMessageOutputOptional(true);
-    CUDAInitContagionScreeningEventsAndMovePedestrian_fn.setAllowAgentDeath(true);
-    
+void define_pedestrian_functions(AgentDescription& pedestrian){
+    AgentFunctionDescription CUDAInit_fn = pedestrian.newFunction("CUDAInit", CUDAInit);
+    CUDAInit_fn.setMessageInput("room_location");
+    CUDAInit_fn.setMessageOutputOptional(true);
+
+    AgentFunctionDescription CUDAContagionScreening_fn = pedestrian.newFunction("CUDAContagionScreening", CUDAContagionScreening);
+    CUDAContagionScreening_fn.setMessageInput("room_location");
+    CUDAContagionScreening_fn.setMessageOutputOptional(true);
+
+    AgentFunctionDescription CUDAEvents_fn = pedestrian.newFunction("CUDAEvents", CUDAEvents);
+    CUDAEvents_fn.setMessageInput("room_location");
+    CUDAEvents_fn.setMessageOutput("link_message");
+    CUDAEvents_fn.setMessageOutputOptional(true);
+
+    AgentFunctionDescription CUDAMovePedestrian_fn = pedestrian.newFunction("CUDAMovePedestrian", CUDAMovePedestrian);
+    CUDAMovePedestrian_fn.setMessageInput("room_location");
+    CUDAMovePedestrian_fn.setMessageOutput("link_message");
+    CUDAMovePedestrian_fn.setMessageOutputOptional(true);
+    CUDAMovePedestrian_fn.setAllowAgentDeath(true);
+
+    AgentFunctionDescription handleSupportRequest_fn = pedestrian.newFunction("handleSupportRequest", handleSupportRequest);
+    handleSupportRequest_fn.setFunctionCondition(initCondition);
+    handleSupportRequest_fn.setMessageInput("link_message");
+
+    AgentFunctionDescription waitingForSupport_fn = pedestrian.newFunction("waitingForSupport", waitingForSupport);
+    waitingForSupport_fn.setFunctionCondition(initCondition);
+    waitingForSupport_fn.setMessageInput("link_message");
+
+    AgentFunctionDescription beingSupported_fn = pedestrian.newFunction("beingSupported", beingSupported);
+    beingSupported_fn.setFunctionCondition(initCondition);
+    beingSupported_fn.setMessageOutput("link_message");
+    beingSupported_fn.setMessageOutputOptional(true);
+
+    AgentFunctionDescription supportAgent_fn = pedestrian.newFunction("supportAgent", supportAgent);
+    supportAgent_fn.setFunctionCondition(initCondition);
+    supportAgent_fn.setMessageInput("link_message");
+
 #ifndef CHECKPOINT
     AgentFunctionDescription outputPedestrianLocation_fn = pedestrian.newFunction("outputPedestrianLocation", outputPedestrianLocation);
     outputPedestrianLocation_fn.setFunctionCondition(initCondition);
@@ -32,6 +64,9 @@ void define_pedestrian_functions(AgentDescription& pedestrian){
     waitingInWaitingRoom_fn.setMessageInput("queue_message");
     waitingInWaitingRoom_fn.setMessageOutput("waiting_room_message");
     waitingInWaitingRoom_fn.setMessageOutputOptional(true);
+
+    AgentFunctionDescription printMoveAgentInfo_fn = pedestrian.newFunction("printMoveAgentInfo", printMoveAgentInfo);
+    printMoveAgentInfo_fn.setFunctionCondition(initCondition);
 }
 
 // Define model's agents room functions
@@ -65,9 +100,9 @@ void visualise_pedestrians(visualiser::ModelVis& vis){
 
     // Pedestrian agents
     visualiser::AgentVis ped_agt = vis.addAgent("pedestrian");
-    
+
     ped_agt.setKeyFrameModel(visualiser::Stock::Models::PEDESTRIAN, ANIMATE);
-    
+
     ped_agt.setModelScale(1.0f);
     ped_agt.setForwardXVariable(VELX);
     ped_agt.setForwardZVariable(VELZ);
@@ -93,7 +128,7 @@ void visualise_rooms(visualiser::ModelVis& vis){
                 room_agt.setModel("resources/f4f/obj/room.obj");
             else
                 room_agt.setModel("resources/f4f/obj/fillingroom.obj");
-            
+
             room_agt.setModelScale(1.0f, 1.0f, 1.0f);
 
             room_agt.setScaleXVariable(LENGTH_OBJ);
@@ -102,6 +137,7 @@ void visualise_rooms(visualiser::ModelVis& vis){
 
             room_agt.setYawVariable(YAW);
 
+            // room_agt.setColor(flamegpu::visualiser::HSVInterpolation::GREENRED(QUANTA_CONCENTRATION, 0.0f, 42.0f));
             room_agt.setColor(cmap);
         }
     }
@@ -116,79 +152,92 @@ void define_environment(ModelDescription& model){
 
     // Environment properties
     env.newProperty<unsigned int>(SEED, 123456789);
-    
+
     env.newProperty<unsigned short, V>(INDEX2COORDX, {0});
     env.newProperty<unsigned short, V>(INDEX2COORDY, {0});
     env.newProperty<unsigned short, V>(INDEX2COORDZ, {0});
     env.newProperty<short, V>(NODE_TYPE, {0});
     env.newProperty<float, V>(NODE_YAW, {0.0f});
-    env.newProperty<float, V>(NODE_X, {0.0f});
+    env.newProperty<float, V>(NODE_X, {2.0f});
     env.newProperty<float, V>(NODE_Z, {0.0f});
     env.newProperty<float, V>(NODE_LENGTH, {0.0f});
     env.newProperty<float, V>(NODE_WIDTH, {0.0f});
-    
-    env.newProperty<float, 4>(EXTERN_RANGES, {0.0f}); // Eventually modify to handle different entrances
-
-    env.newProperty<unsigned short>(EXTERN_NODE, 0); // Eventually modify to handle different entrances
+    env.newProperty<float, NUM_SPAWNROOM * 4>(EXTERN_RANGES, {0.0f});
+    env.newProperty<unsigned short, NUM_SPAWNROOM + 1>(ENTRANCE_Y_COORDS, {0});
     env.newProperty<short>(NEXT_CONTACTS_ID, 0);
     env.newProperty<unsigned short>(DAY, 1);
     env.newProperty<unsigned short>(WEEK_DAY, 0);
-    env.newProperty<unsigned short, 3>(MEAN_INCUBATION_DAYS, {0});
-    env.newProperty<unsigned short, 3>(MEAN_INFECTION_DAYS, {0});
-    env.newProperty<unsigned short, 3>(MEAN_END_OF_IMMUNIZATION_DAYS, {0});
-    env.newProperty<unsigned short, 3>(MEAN_FATALITY_DAYS, {0});
+    env.newProperty<float, RISK_CLASSES + 1>(PROPORTIONS, {0.0f});
+    env.newProperty<unsigned short, RISK_CLASSES + 1>(MEAN_INCUBATION_DAYS_DISTR, {0});
+    env.newProperty<unsigned short, RISK_CLASSES * 2 + 1>(MEAN_INCUBATION_DAYS, {0});
+    env.newProperty<unsigned short, RISK_CLASSES + 1>(MEAN_INFECTION_DAYS_DISTR, {0});
+    env.newProperty<unsigned short, RISK_CLASSES * 2 + 1>(MEAN_INFECTION_DAYS, {0});
+    env.newProperty<unsigned short, RISK_CLASSES + 1>(MEAN_END_OF_IMMUNIZATION_DAYS_DISTR, {0});
+    env.newProperty<unsigned short, RISK_CLASSES * 2 + 1>(MEAN_END_OF_IMMUNIZATION_DAYS, {0});
+    env.newProperty<unsigned short, RISK_CLASSES + 1>(MEAN_FATALITY_DAYS_DISTR, {0});
+    env.newProperty<unsigned short, RISK_CLASSES * 2 + 1>(MEAN_FATALITY_DAYS, {0});
 
     env.newProperty<float, 3>(EXHALATION_MASK_EFFICACY, {0.0f});
     env.newProperty<float, 3>(INHALATION_MASK_EFFICACY, {0.0f});
-    env.newProperty<float>(CONTAMINATION_RISK, 0.0f);
+    env.newProperty<float, RISK_CLASSES + 1>(CONTAMINATION_RISK, {0.0f});
     env.newProperty<float>(CONTAMINATION_RISK_DECREASED_WITH_MASK, 0.0f);
     env.newProperty<float>(NGEN_BASE, 0.0f);
     env.newProperty<float>(VL, 0.0f);
     env.newProperty<float>(VIRUS_VARIANT_FACTOR, 0.0f);
     env.newProperty<float>(DECAY_RATE, 0.0f);
     env.newProperty<float>(GRAVITATIONAL_SETTLING_RATE, 0.0f);
-    env.newProperty<float>(STERILISATION, 0.0f);
     env.newProperty<float>(INHALATION_RATE_PURE, 0.0f);
-    env.newProperty<float>(RISK_CONST, 0.0f);
+    env.newProperty<float, RISK_CLASSES + 1>(RISK_CONST, {0.0f});
 
-    env.newProperty<float, DAYS>(PERC_INF, {0.0f});
+    env.newProperty<float, DAYS + 1>(PERC_INF, {0.0f});
 
-    env.newProperty<float>(VIRUS_SEVERITY, 0.0f);
+    env.newProperty<float, RISK_CLASSES + 1>(VIRUS_SEVERITY, {0.0f});
 
     env.newProperty<unsigned short>(RUN_IDX, 0);
-    
 
     env.newMacroProperty<short, FLOORS, ENV_DIM_Z, ENV_DIM_X>(COORD2INDEX);
 
     env.newMacroProperty<unsigned short, V, V>(ADJMATRIX);
+
+    env.newMacroProperty<unsigned short, NUM_AREAS, NUM_SPAWNROOM + 1>(SPAWNROOMS_AREAS_IDS);
 
     env.newMacroProperty<float, TOTAL_AGENTS_ESTIMATION, SOLUTION_LENGTH>(INTERMEDIATE_TARGET_X);
     env.newMacroProperty<float, TOTAL_AGENTS_ESTIMATION, SOLUTION_LENGTH>(INTERMEDIATE_TARGET_Y);
     env.newMacroProperty<float, TOTAL_AGENTS_ESTIMATION, SOLUTION_LENGTH>(INTERMEDIATE_TARGET_Z);
     env.newMacroProperty<unsigned int, TOTAL_AGENTS_ESTIMATION, SOLUTION_LENGTH>(STAY);
 
-    env.newMacroProperty<int, NUMBER_OF_AGENTS_TYPES, DAYS_IN_A_WEEK, FLOW_LENGTH>(ENV_FLOW);
-    env.newMacroProperty<int, NUMBER_OF_AGENTS_TYPES, DAYS_IN_A_WEEK, FLOW_LENGTH>(ENV_FLOW_AREA);
-    env.newMacroProperty<int, NUMBER_OF_AGENTS_TYPES, DAYS_IN_A_WEEK, FLOW_LENGTH>(ENV_FLOW_DISTR);
-    env.newMacroProperty<int, NUMBER_OF_AGENTS_TYPES, DAYS_IN_A_WEEK, FLOW_LENGTH>(ENV_FLOW_DISTR_FIRSTPARAM);
-    env.newMacroProperty<int, NUMBER_OF_AGENTS_TYPES, DAYS_IN_A_WEEK, FLOW_LENGTH>(ENV_FLOW_DISTR_SECONDPARAM);
-    env.newMacroProperty<float, NUMBER_OF_AGENTS_TYPES, DAYS_IN_A_WEEK, FLOW_LENGTH>(ENV_ACTIVITY_TYPE);
-    env.newMacroProperty<int, NUMBER_OF_AGENTS_TYPES, DAYS_IN_A_WEEK, HOURS_SCHEDULE_LENGTH>(ENV_HOURS_SCHEDULE);
+    env.newMacroProperty<int, NUMBER_OF_AGENTS_TYPES, NUMBER_OF_AGENTS_SUBTYPES, DAYS_IN_A_WEEK, FLOW_LENGTH>(ENV_FLOW);
+    env.newMacroProperty<int, NUMBER_OF_AGENTS_TYPES, NUMBER_OF_AGENTS_SUBTYPES, DAYS_IN_A_WEEK, FLOW_LENGTH>(ENV_FLOW_AREA);
+    env.newMacroProperty<int, NUMBER_OF_AGENTS_TYPES, NUMBER_OF_AGENTS_SUBTYPES, DAYS_IN_A_WEEK, FLOW_LENGTH>(ENV_FLOW_AGENTLINKED);
+    env.newMacroProperty<int, NUMBER_OF_AGENTS_TYPES, NUMBER_OF_AGENTS_SUBTYPES, DAYS_IN_A_WEEK, FLOW_LENGTH>(ENV_FLOW_AGENTLINKED_TYPE);
+    env.newMacroProperty<int, NUMBER_OF_AGENTS_TYPES, NUMBER_OF_AGENTS_SUBTYPES, DAYS_IN_A_WEEK, FLOW_LENGTH>(ENV_FLOW_AGENTLINKED_TIMEOUT);
+    env.newMacroProperty<int, NUMBER_OF_AGENTS_TYPES, NUMBER_OF_AGENTS_SUBTYPES, DAYS_IN_A_WEEK, FLOW_LENGTH>(ENV_FLOW_AGENTLINKED_TIMEOUT_BEHAVE);
+    env.newMacroProperty<int, NUMBER_OF_AGENTS_TYPES, NUMBER_OF_AGENTS_SUBTYPES, DAYS_IN_A_WEEK, FLOW_LENGTH>(ENV_FLOW_DISTR);
+    env.newMacroProperty<int, NUMBER_OF_AGENTS_TYPES, NUMBER_OF_AGENTS_SUBTYPES, DAYS_IN_A_WEEK, FLOW_LENGTH>(ENV_FLOW_DISTR_FIRSTPARAM);
+    env.newMacroProperty<int, NUMBER_OF_AGENTS_TYPES, NUMBER_OF_AGENTS_SUBTYPES, DAYS_IN_A_WEEK, FLOW_LENGTH>(ENV_FLOW_DISTR_SECONDPARAM);
+    env.newMacroProperty<float, NUMBER_OF_AGENTS_TYPES, NUMBER_OF_AGENTS_SUBTYPES, DAYS_IN_A_WEEK, FLOW_LENGTH>(ENV_ACTIVITY_TYPE);
+    env.newMacroProperty<int, NUMBER_OF_AGENTS_TYPES, NUMBER_OF_AGENTS_SUBTYPES, DAYS_IN_A_WEEK, HOURS_SCHEDULE_LENGTH>(ENV_HOURS_SCHEDULE);
     env.newMacroProperty<int, NUMBER_OF_AGENTS_TYPES, DAYS_IN_A_WEEK, HOURS_SCHEDULE_LENGTH>(ENV_BIRTH_RATE_DISTR);
     env.newMacroProperty<int, NUMBER_OF_AGENTS_TYPES, DAYS_IN_A_WEEK, HOURS_SCHEDULE_LENGTH>(ENV_BIRTH_RATE_DISTR_FIRSTPARAM);
     env.newMacroProperty<int, NUMBER_OF_AGENTS_TYPES, DAYS_IN_A_WEEK, HOURS_SCHEDULE_LENGTH>(ENV_BIRTH_RATE_DISTR_SECONDPARAM);
-    
+
     env.newMacroProperty<int, NUMBER_OF_AGENTS_TYPES, EVENT_LENGTH>(ENV_EVENTS);
     env.newMacroProperty<int, NUMBER_OF_AGENTS_TYPES, EVENT_LENGTH>(ENV_EVENTS_AREA);
-    env.newMacroProperty<float, NUMBER_OF_AGENTS_TYPES, EVENT_LENGTH>(ENV_EVENTS_PROBABILITY);
+    env.newMacroProperty<double, NUMBER_OF_AGENTS_TYPES, EVENT_LENGTH>(ENV_EVENTS_PROBABILITY);
     env.newMacroProperty<int, NUMBER_OF_AGENTS_TYPES, EVENT_LENGTH>(ENV_EVENTS_STARTTIME);
     env.newMacroProperty<int, NUMBER_OF_AGENTS_TYPES, EVENT_LENGTH>(ENV_EVENTS_ENDTIME);
+    env.newMacroProperty<int, NUMBER_OF_AGENTS_TYPES, EVENT_LENGTH>(ENV_EVENTS_AGENTLINKED);
+    env.newMacroProperty<int, NUMBER_OF_AGENTS_TYPES, EVENT_LENGTH>(ENV_EVENTS_AGENTLINKED_TIMEOUT);
+    env.newMacroProperty<int, NUMBER_OF_AGENTS_TYPES, EVENT_LENGTH>(ENV_EVENTS_AGENTLINKED_TIMEOUT_BEHAVE);
+    env.newMacroProperty<int, NUMBER_OF_AGENTS_TYPES, EVENT_LENGTH>(ENV_EVENTS_AGENTLINKED_TYPE);
     env.newMacroProperty<float, NUMBER_OF_AGENTS_TYPES, EVENT_LENGTH>(ENV_EVENTS_ACTIVITY_TYPE);
     env.newMacroProperty<int, NUMBER_OF_AGENTS_TYPES, EVENT_LENGTH>(ENV_EVENTS_DISTR);
     env.newMacroProperty<int, NUMBER_OF_AGENTS_TYPES, EVENT_LENGTH>(ENV_EVENTS_DISTR_FIRSTPARAM);
     env.newMacroProperty<int, NUMBER_OF_AGENTS_TYPES, EVENT_LENGTH>(ENV_EVENTS_DISTR_SECONDPARAM);
 
     env.newMacroProperty<float, DAYS, NUM_AREAS, NUM_ROOMS_TYPES>(ENV_VENTILATION);
+    env.newMacroProperty<float, DAYS, NUM_AREAS, NUM_ROOMS_TYPES>(ENV_STERILISATION);
+    env.newMacroProperty<float, DAYS, NUM_AREAS, NUM_ROOMS_TYPES>(ENV_AIR);
     env.newMacroProperty<int, DAYS, NUMBER_OF_AGENTS_TYPES_PLUS_1>(ENV_MASK_TYPE);
     env.newMacroProperty<float, DAYS, NUMBER_OF_AGENTS_TYPES_PLUS_1>(ENV_MASK_FRACTION);
     env.newMacroProperty<float, DAYS, NUMBER_OF_AGENTS_TYPES_PLUS_1>(ENV_VACCINATION_FRACTION);
@@ -201,16 +250,16 @@ void define_environment(ModelDescription& model){
     env.newMacroProperty<int, DAYS, NUMBER_OF_AGENTS_TYPES_PLUS_1>(ENV_SWAB_DISTR);
     env.newMacroProperty<float, DAYS, NUMBER_OF_AGENTS_TYPES_PLUS_1>(ENV_SWAB_DISTR_FIRSTPARAM);
     env.newMacroProperty<float, DAYS, NUMBER_OF_AGENTS_TYPES_PLUS_1>(ENV_SWAB_DISTR_SECONDPARAM);
-    env.newMacroProperty<int, DAYS, NUMBER_OF_AGENTS_TYPES_PLUS_1>(ENV_QUARANTINE_DAYS_DISTR);
-    env.newMacroProperty<int, DAYS, NUMBER_OF_AGENTS_TYPES_PLUS_1>(ENV_QUARANTINE_DAYS_DISTR_FIRSTPARAM);
-    env.newMacroProperty<int, DAYS, NUMBER_OF_AGENTS_TYPES_PLUS_1>(ENV_QUARANTINE_DAYS_DISTR_SECONDPARAM);
-    env.newMacroProperty<float, DAYS, NUMBER_OF_AGENTS_TYPES_PLUS_1>(ENV_QUARANTINE_SWAB_SENSITIVITY);
-    env.newMacroProperty<float, DAYS, NUMBER_OF_AGENTS_TYPES_PLUS_1>(ENV_QUARANTINE_SWAB_SPECIFICITY);
-    env.newMacroProperty<int, DAYS, NUMBER_OF_AGENTS_TYPES_PLUS_1>(ENV_QUARANTINE_SWAB_DAYS_DISTR);
-    env.newMacroProperty<float, DAYS, NUMBER_OF_AGENTS_TYPES_PLUS_1>(ENV_QUARANTINE_SWAB_DAYS_DISTR_FIRSTPARAM);
-    env.newMacroProperty<float, DAYS, NUMBER_OF_AGENTS_TYPES_PLUS_1>(ENV_QUARANTINE_SWAB_DAYS_DISTR_SECONDPARAM);
-    env.newMacroProperty<int, DAYS, NUMBER_OF_AGENTS_TYPES_PLUS_1>(ENV_ROOM_FOR_QUARANTINE_TYPE);
-    env.newMacroProperty<int, DAYS, NUMBER_OF_AGENTS_TYPES_PLUS_1>(ENV_ROOM_FOR_QUARANTINE_AREA);
+    env.newMacroProperty<int, DAYS, NUMBER_OF_AGENTS_TYPES_PLUS_1, RISK_CLASSES>(ENV_QUARANTINE_DAYS_DISTR);
+    env.newMacroProperty<int, DAYS, NUMBER_OF_AGENTS_TYPES_PLUS_1, RISK_CLASSES>(ENV_QUARANTINE_DAYS_DISTR_FIRSTPARAM);
+    env.newMacroProperty<int, DAYS, NUMBER_OF_AGENTS_TYPES_PLUS_1, RISK_CLASSES>(ENV_QUARANTINE_DAYS_DISTR_SECONDPARAM);
+    env.newMacroProperty<float, DAYS, NUMBER_OF_AGENTS_TYPES_PLUS_1, RISK_CLASSES>(ENV_QUARANTINE_SWAB_SENSITIVITY);
+    env.newMacroProperty<float, DAYS, NUMBER_OF_AGENTS_TYPES_PLUS_1, RISK_CLASSES>(ENV_QUARANTINE_SWAB_SPECIFICITY);
+    env.newMacroProperty<int, DAYS, NUMBER_OF_AGENTS_TYPES_PLUS_1, RISK_CLASSES>(ENV_QUARANTINE_SWAB_DAYS_DISTR);
+    env.newMacroProperty<float, DAYS, NUMBER_OF_AGENTS_TYPES_PLUS_1, RISK_CLASSES>(ENV_QUARANTINE_SWAB_DAYS_DISTR_FIRSTPARAM);
+    env.newMacroProperty<float, DAYS, NUMBER_OF_AGENTS_TYPES_PLUS_1, RISK_CLASSES>(ENV_QUARANTINE_SWAB_DAYS_DISTR_SECONDPARAM);
+    env.newMacroProperty<int, DAYS, NUMBER_OF_AGENTS_TYPES_PLUS_1, RISK_CLASSES>(ENV_ROOM_FOR_QUARANTINE_TYPE);
+    env.newMacroProperty<int, DAYS, NUMBER_OF_AGENTS_TYPES_PLUS_1, RISK_CLASSES>(ENV_ROOM_FOR_QUARANTINE_AREA);
     env.newMacroProperty<float, DAYS, NUMBER_OF_AGENTS_TYPES_PLUS_1>(ENV_EXTERNAL_SCREENING_FIRST);
     env.newMacroProperty<float, DAYS, NUMBER_OF_AGENTS_TYPES_PLUS_1>(ENV_EXTERNAL_SCREENING_SECOND);
 
@@ -230,6 +279,8 @@ void define_environment(ModelDescription& model){
     env.newMacroProperty<int, NUMBER_OF_AGENTS_TYPES, V>(ALTERNATIVE_RESOURCES_AREA_RAND);
     env.newMacroProperty<int, NUMBER_OF_AGENTS_TYPES, V>(ALTERNATIVE_RESOURCES_TYPE_RAND);
 
+    env.newMacroProperty<unsigned int, NUMBER_OF_AGENTS_TYPES, 2>(SUPPORT_REQUESTS);
+
     env.newMacroProperty<unsigned int, NUM_COUNTERS>(COUNTERS);
     env.newMacroProperty<unsigned int, NUMBER_OF_AGENTS_TYPES_PLUS_1, NUMBER_OF_AGENTS_TYPES_PLUS_1>(CONTACTS_MATRIX);
     env.newMacroProperty<unsigned int, TOTAL_AGENTS_ESTIMATION>(CUDA_RNG_OFFSETS_PEDESTRIAN);
@@ -245,7 +296,7 @@ void define_pedestrian_messages(ModelDescription& model){
     pedestrian_message.newVariable<int>(DISEASE_STATE);
     pedestrian_message.newVariable<int>(AGENT_TYPE);
     pedestrian_message.newVariable<short>(GRAPH_NODE);
-    pedestrian_message.setRadius(DIAMETER / 2);
+    pedestrian_message.setRadius(RADIUS);
     pedestrian_message.setMin(0, 0, 0);
     pedestrian_message.setMax(ENV_DIM_X, ENV_DIM_Y, ENV_DIM_Z);
 
@@ -261,6 +312,19 @@ void define_pedestrian_messages(ModelDescription& model){
     queue_message.newVariable<short>(GRAPH_NODE);
     queue_message.setBounds(0, TOTAL_AGENTS_ESTIMATION);
     queue_message.setPersistent(true);
+
+    // Message for agent links
+    MessageBucket::Description link_message = model.newMessage<MessageBucket>("link_message");
+    link_message.newVariable<short>(CONTACTS_ID);
+    link_message.newVariable<int>(REQUEST_ID);
+    link_message.newVariable<float>(X);
+    link_message.newVariable<float>(Y);
+    link_message.newVariable<float>(Z);
+    link_message.newVariable<float>(FINAL_X);
+    link_message.newVariable<float>(FINAL_Y);
+    link_message.newVariable<float>(FINAL_Z);
+    link_message.newVariable<int>(SUPPORT_TIME);
+    link_message.setBounds(0, NUMBER_OF_AGENTS_TYPES + TOTAL_AGENTS_ESTIMATION);
 }
 
 // Define model's agents room messages
@@ -281,7 +345,7 @@ void define_room_messages(ModelDescription& model){
     waiting_room_message.newVariable<int>(WAITING_ROOM_TIME);
     waiting_room_message.newVariable<int>(AGENT_TYPE);
     waiting_room_message.setPersistent(true);
-    waiting_room_message.setBounds(0, V); 
+    waiting_room_message.setBounds(0, V);
 }
 
 // Define model's agents pedestrian
@@ -297,6 +361,14 @@ void define_pedestrian(ModelDescription& model){
     pedestrian.newVariable<float>(VELX);
     pedestrian.newVariable<float>(VELY);
     pedestrian.newVariable<float>(VELZ);
+    pedestrian.newVariable<float>(STEER_X);
+    pedestrian.newVariable<float>(STEER_Y);
+    pedestrian.newVariable<float>(STEER_Z);
+    pedestrian.newVariable<float>(X_PREV);
+    pedestrian.newVariable<float>(Y_PREV);
+    pedestrian.newVariable<float>(Z_PREV);
+    pedestrian.newVariable<int>(CAN_MOVE);
+    pedestrian.newVariable<int>(SKIP_FLOW);
     pedestrian.newVariable<float>(QUANTA_INHALED);
     pedestrian.newVariable<float, 3>(FINAL_TARGET);
     pedestrian.newVariable<unsigned short>(NEXT_INDEX);
@@ -307,28 +379,43 @@ void define_pedestrian(ModelDescription& model){
     pedestrian.newVariable<unsigned short>(FATALITY_DAYS);
     pedestrian.newVariable<unsigned short>(END_OF_IMMUNIZATION_DAYS);
     pedestrian.newVariable<unsigned char>(INIT);
-    pedestrian.newVariable<unsigned int>(INFECTED_CONTACTS_STEPS);
+    pedestrian.newVariable<unsigned char>(INFECTED_CONTACT);
     pedestrian.newVariable<short>(ANIMATE_DIR, 1);
     pedestrian.newVariable<short>(CONTACTS_ID, -1);
     pedestrian.newVariable<int>(DISEASE_STATE);
     pedestrian.newVariable<int>(MASK_TYPE, NO_MASK);
     pedestrian.newVariable<int>(ROOM_FOR_QUARANTINE_INDEX, -1);
     pedestrian.newVariable<int>(AGENT_TYPE, -1);
+    pedestrian.newVariable<int>(AGENT_SUBTYPE, -1);
     pedestrian.newVariable<unsigned short>(AGENT_WITH_A_RATE, AGENT_WITHOUT_RATE);
     pedestrian.newVariable<unsigned short>(SEVERITY, MINOR);
     pedestrian.newVariable<unsigned short>(QUARANTINE);
     pedestrian.newVariable<unsigned short>(IDENTIFIED_INFECTED, NOT_IDENTIFIED);
-    pedestrian.newVariable<int>(SWAB_STEPS, -1);
+    pedestrian.newVariable<int>(SWAB_STEPS);
     pedestrian.newVariable<unsigned short>(ENTRY_TIME_INDEX);
     pedestrian.newVariable<unsigned short>(JUST_EXITED_FROM_QUARANTINE);
     pedestrian.newVariable<unsigned short>(WEEK_DAY_FLOW);
     pedestrian.newVariable<unsigned char>(IN_AN_EVENT);
+    pedestrian.newVariable<int>(EVENT_ID);
     pedestrian.newVariable<short>(ACTUAL_EVENT_NODE, -1);
     pedestrian.newVariable<int>(WAITING_ROOM_TIME);
     pedestrian.newVariable<int>(WAITING_ROOM_FLAG);
     pedestrian.newVariable<int>(ENTRY_EXIT_FLAG);
     pedestrian.newVariable<short>(NODE_WAITING_FOR, -1);
     pedestrian.newVariable<unsigned short>(EXITED_FROM_ENVIRONMENT);
+    pedestrian.newVariable<short>(REQUESTED_SUPPORT, -1);
+    pedestrian.newVariable<short>(REQUESTED_TYPE, -1);
+    pedestrian.newVariable<short>(REQUESTED_SUPPORT_EVENT_WITH_FLOW, -1);
+    pedestrian.newVariable<short>(SUPPORT_TIME_EVENT, -1);
+    pedestrian.newVariable<short>(CURRENTLY_SUPPORTED, -1);
+    pedestrian.newVariable<short>(ON_THE_WAY_TO_SUPPORT, -1);
+    pedestrian.newVariable<int>(REQUEST_ID, -1);
+    pedestrian.newVariable<short>(REQUEST_NODE, -1);
+    pedestrian.newVariable<int>(REQUEST_TIME, -1);
+    pedestrian.newVariable<int>(REQUEST_WAITING_TIME, -1);
+    pedestrian.newVariable<int>(REQUEST_WAITING_TIME_BEHAVE, -1);
+    pedestrian.newVariable<unsigned short>(RISK_CLASS);
+    pedestrian.newVariable<unsigned short>(DAY_GENERATED);
 
     define_pedestrian_functions(pedestrian);
 }
@@ -353,10 +440,11 @@ void define_room(ModelDescription& model){
             room.newVariable<int>(TYPE, -1);
             room.newVariable<int>(COLOR_ID, 0);
             room.newVariable<float>(VOLUME, 0.0f);
+            room.newVariable<float>(QUANTA_CONCENTRATION, 0.0f);
             room.newVariable<unsigned short>(X_CENTER, 0);
             room.newVariable<unsigned short>(Y_CENTER, 0);
             room.newVariable<unsigned short>(Z_CENTER, 0);
-            
+
             define_room_functions(room, room_type);
         }
     }
@@ -364,13 +452,46 @@ void define_room(ModelDescription& model){
 
 void define_layers(ModelDescription& model){
     // Define the execution order
-    // Layer 1
     {
         LayerDescription layer = model.newLayer();
-        layer.addAgentFunction(CUDAInitContagionScreeningEventsAndMovePedestrian);
+        layer.addAgentFunction(CUDAInit);
     }
-
-    // Layer 2
+    {
+        LayerDescription layer = model.newLayer();
+        layer.addAgentFunction(CUDAContagionScreening);
+    }
+    {
+        LayerDescription layer = model.newLayer();
+        layer.addAgentFunction(CUDAEvents);
+    }
+    {
+        LayerDescription layer = model.newLayer();
+        layer.addAgentFunction(CUDAMovePedestrian);
+    }
+    {
+        LayerDescription layer = model.newLayer();
+        layer.addSubModel(create_smm(model));
+    }
+    {
+        LayerDescription layer = model.newLayer();
+        layer.addAgentFunction(printMoveAgentInfo);
+    }
+    {
+        LayerDescription layer = model.newLayer();
+        layer.addAgentFunction(handleSupportRequest);
+    }
+    {
+        LayerDescription layer = model.newLayer();
+        layer.addAgentFunction(waitingForSupport);
+    }
+    {
+        LayerDescription layer = model.newLayer();
+        layer.addAgentFunction(beingSupported);
+    }
+    {
+        LayerDescription layer = model.newLayer();
+        layer.addAgentFunction(supportAgent);
+    }
     {
         LayerDescription layer = model.newLayer();
 #ifndef CHECKPOINT
@@ -378,8 +499,6 @@ void define_layers(ModelDescription& model){
 #endif
         layer.addAgentFunction("room", "outputRoomLocation");
     }
-
-    // Layer 3
     {
         LayerDescription layer = model.newLayer();
         layer.addAgentFunction(outputPedestrianLocation);
@@ -387,15 +506,11 @@ void define_layers(ModelDescription& model){
         layer.addAgentFunction("room", "updateQuantaConcentration");
 #endif
     }
-    
-    // Layer 4
     {
         LayerDescription layer = model.newLayer();
         layer.addAgentFunction(waitingInWaitingRoom);
     }
-
-    // Layer 5
-    {
+{
         LayerDescription layer = model.newLayer();
 #ifndef CHECKPOINT
         layer.addAgentFunction(updateQuantaInhaledAndContacts);
@@ -427,9 +542,9 @@ void define_visualisation(visualiser::ModelVis& vis){
 
     visualise_pedestrians(vis);
     visualise_rooms(vis);
-    
+
     // Draw the discrete grid
-    auto pen = vis.newLineSketch(0.0f, 0.0f, 0.0f, 0.5f); 
+    auto pen = vis.newLineSketch(0.0f, 0.0f, 0.0f, 0.5f);
     for (unsigned char j = 0; j < FLOORS; j++){
         // Grid Lines
         for (unsigned short i = 0; i <= ENV_DIM_X; i += 1) {

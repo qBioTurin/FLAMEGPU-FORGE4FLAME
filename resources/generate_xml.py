@@ -1,7 +1,6 @@
 import argparse
 import math
 import json
-import sys
 import graph
 import os
 import os
@@ -10,19 +9,31 @@ import pandas as pd
 from MapEncoding import *
 from itertools import chain
 from collections import Counter
+import hashlib
+
+import warnings
+warnings.filterwarnings("ignore")
+
+def create_directories(ensemble, dirname_experiment, random_seed, nrun):
+    """Ensures directories exist, even if we skip compilation."""
+    if ensemble == "ON":
+        for run in range(nrun):
+            os.system("mkdir -p ../results/" + dirname_experiment + "/seed" + str(random_seed + run))
+    else:
+        os.system("mkdir -p ../results/" + dirname_experiment + "/seed" + str(random_seed))
 
 def distribution(type, types, a, b, flow_time):
 	random_number = 0
 
 	if type == types["Deterministic"]:
 		random_number = a
-	
+
 	if type == types["Exponential"]:
 		random_number = -a * np.log(1 - np.random.uniform(0, 1, 1)[0])
-	
+
 	if type == types["Uniform"]:
 		random_number = a + (b - a) * np.random.uniform(0, 1, 1)[0]
-	
+
 	if type == types["Truncated Positive Normal"]:
 		random_number = a + np.random.normal() * b
 
@@ -71,7 +82,7 @@ def obtain_rooms(WHOLEmodel):
 		r, g, b, _ = room["colorFill"].replace("rgba(", "").replace(")", "").replace(" ", "").split(",")
 
 		rooms_info[name] = {"ID": ID, "length": length, "width": width, "height": height, "RGB": (int(float(r)), int(float(g)), int(float(b)))}
-		
+
 	return rooms_info
 
 def obtain_canvas_dimension(WHOLEmodel):
@@ -108,6 +119,7 @@ def read_model(room_file, rooms, areas, y_offset, floor, WHOLEmodel, floor_name,
 	roomsINcanvas =  [room for room in roomsINcanvas if room["CanvasID"] == floor_name]
 
 
+	num_spawnroom = 0
 	y = y_offset * floor
 	for room in roomsINcanvas:
 		x = room["x"]
@@ -145,7 +157,7 @@ def read_model(room_file, rooms, areas, y_offset, floor, WHOLEmodel, floor_name,
 				resources_room = resources[type + "-" + area]["roomResource"]
 				waiting_room_det = resources[type + "-" + area]["waitingRoomsDeter"]
 				waiting_room_rand = resources[type + "-" + area]["waitingRoomsRand"]
-		
+
 		for res in resources_room:
 			if res["room"] == room_name:
 				for key, value in res.items():
@@ -172,7 +184,7 @@ def read_model(room_file, rooms, areas, y_offset, floor, WHOLEmodel, floor_name,
 			yaw = math.pi / 2
 			x_offset = np.floor(width) + 1
 			z_offset = 0
-			x_position = x - (np.ceil(width) - width)
+			x_position = x - (np.floor(width + 1) - width)
 			z_position = z
 			dimension_x = width - 1
 			dimension_z = length - 1
@@ -180,8 +192,8 @@ def read_model(room_file, rooms, areas, y_offset, floor, WHOLEmodel, floor_name,
 			yaw = math.pi
 			x_offset = np.floor(length) + 1
 			z_offset = np.floor(width) + 1
-			x_position = x - (np.ceil(length) - length)
-			z_position = z - (np.ceil(width) - width)
+			x_position = x - (np.floor(length + 1) - length)
+			z_position = z - (np.floor(width + 1) - width)
 			dimension_x = length - 1
 			dimension_z = width - 1
 		elif door == "right":
@@ -189,7 +201,7 @@ def read_model(room_file, rooms, areas, y_offset, floor, WHOLEmodel, floor_name,
 			x_offset = 0
 			z_offset = np.floor(length) + 1
 			x_position = x
-			z_position = z - (np.ceil(length) - length)
+			z_position = z - (np.floor(length + 1) - length)
 			dimension_x = width - 1
 			dimension_z = length - 1
 		else:
@@ -211,18 +223,20 @@ def read_model(room_file, rooms, areas, y_offset, floor, WHOLEmodel, floor_name,
 			room_file.write("\t\t<yaw>" + str(yaw) + "</yaw>\n")
 			room_file.write("\t\t<init_room>0</init_room>\n")
 			room_file.write("\t\t<area>" + str(areas[area]["ID"]) + "</area>\n")
-			room_file.write("\t\t<type>" + str(types_IDs[type]["ID"]) + "</type>\n")			
+			room_file.write("\t\t<type>" + str(types_IDs[type]["ID"]) + "</type>\n")
 			room_file.write("\t\t<color_id>" + str(color_id) + "</color_id>\n")
 			room_file.write("\t\t<volume>" + str(length * width * height) + "</volume>\n")
 			room_file.write("\t\t<x_center>" + str(center_x)  + "</x_center>\n")
 			room_file.write("\t\t<y_center>" + str(y) + "</y_center>\n")
 			room_file.write("\t\t<z_center>" + str(center_z) + "</z_center>\n")
 			room_file.write("\t</xagent>\n")
-			
+		else:
+			num_spawnroom = num_spawnroom + 1
+
 		if door != "none":
 			local_graph.add_vertex(x_door, y, z_door, x_door, z_door, [x_door, z_door], [x_door, z_door], MapEncoding.DOOR, areas[area]["ID"], yaw, 0, 0, pd.DataFrame(), pd.DataFrame(), pd.DataFrame())
 			local_graph.add_vertex(center_x, y, center_z, x, z, [int(x), int(z)], [math.ceil(x + dimension_x), math.ceil(z + dimension_z)], MapEncoding.to_code(type.upper()), areas[area]["ID"], yaw, length, width, resources_dataframe, waiting_room_det_dataframe, waiting_room_rand_dataframe)
-	
+
 	nodesINcanvas = WHOLEmodel["nodesINcanvas"]
 	nodesINcanvas = [node for node in nodesINcanvas if node["CanvasID"] == floor_name]
 	for node in nodesINcanvas:
@@ -231,23 +245,25 @@ def read_model(room_file, rooms, areas, y_offset, floor, WHOLEmodel, floor_name,
 
 		local_graph.add_vertex(x, y, z, x, z, [x - 1, z - 1], [x + 1, z + 1], MapEncoding.CPOINT, -1, 0, 1, 1, pd.DataFrame(), pd.DataFrame(), pd.DataFrame())
 
-	local_graph.init_edges(np.array(WHOLEmodel["matricesCanvas"][floor_name]))
+	local_graph.init_edges(np.array(WHOLEmodel["matricesCanvas"][floor_name]["floor"]))
 
-	return local_graph
+	return local_graph, num_spawnroom
 
 
-def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents, ensemble, checkpoint,
+def generate_xml(input_file, random_seed, rooms, areas, initial_agent_order, pedestrian_names, agents, ensemble, checkpoint,
 				 env_dims, y_offset, dirname_experiment,
 				 WHOLEmodel, autogenerated_defines, autogenerated_variables_names, days, floors_IDs, types_IDs,
-				 steps_in_a_day, steps_in_a_hour, steps_in_a_minute, init_week_day, start_step_time, num_counters):
+				 steps_in_a_day, steps_in_a_hour, steps_in_a_minute, init_week_day, num_counters, step):
 	days_in_a_week = 7
 
 	with open(input_file, "w") as configuration_file:
 		graphs = []
+		num_spawnroom = 0
 		with open("rooms_file.xml", "w") as room_file:
 			room_file.write("<rooms>\n")
 			for key, value in floors_IDs.items():
-				local_graph = read_model(room_file, rooms, areas, y_offset, value["order"], WHOLEmodel, key, types_IDs)
+				local_graph, num_spawnroom_graph = read_model(room_file, rooms, areas, y_offset, value["order"], WHOLEmodel, key, types_IDs)
+				num_spawnroom = num_spawnroom + num_spawnroom_graph
 				graphs.append(local_graph)
 			room_file.write("</rooms>\n")
 
@@ -270,7 +286,7 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 			final_graph = graph.SpatialGraph.merge_graphs(graphs)
 		else:
 			final_graph = graphs[0]
-			
+
 		final_graph.save("G.txt")
 
 		sol_length = (final_graph.graph_diameter() + 1) * 4
@@ -280,16 +296,13 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 		index2coord = np.full((3, len(vlist)), -1, dtype=int)
 		coord2index = np.full((num_floors, env_dims[2], env_dims[0]), -1, dtype=int)
 		adjmatrix = np.zeros((len(vlist), len(vlist)), dtype=int)
-		node_type = np.full((len(vlist)), -1, dtype=int)
-		node_yaw = np.zeros((len(vlist)), dtype=float)
-		node_x = np.zeros((len(vlist)), dtype=float)
-		node_z = np.zeros((len(vlist)), dtype=float)
-		node_length = np.zeros((len(vlist)), dtype=float)
-		node_width = np.zeros((len(vlist)), dtype=float)
-		rooms_quanta_concentration = np.zeros((len(vlist)), dtype=float)
-		extern_node = 0
-		entrance_y_coords = 0
-
+		node_type = np.full(len(vlist), -1, dtype=int)
+		node_yaw = np.zeros(len(vlist), dtype=float)
+		node_x = np.zeros(len(vlist), dtype=float)
+		node_z = np.zeros(len(vlist), dtype=float)
+		node_length = np.zeros(len(vlist), dtype=float)
+		node_width = np.zeros(len(vlist), dtype=float)
+		rooms_quanta_concentration = np.zeros(len(vlist), dtype=float)
 		autogenerated_defines.write("#define V " + str(len(vlist)) + "\n")
 		autogenerated_defines.write("#define ENV_DIM_X " + str(env_dims[0]) + "\n")
 		autogenerated_defines.write("#define ENV_DIM_Y " + str(env_dims[1]) + "\n")
@@ -298,7 +311,15 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 		autogenerated_defines.write("#define YOFFSET " + str(y_offset) + "\n\n")
 
 		autogenerated_defines.write("#define DAYS " + str(days) + "\n\n")
-		
+
+		num_areas = len(WHOLEmodel["areas"])
+
+		starting_x_range = np.zeros(num_spawnroom * 2, dtype=float)
+		starting_z_range = np.zeros(num_spawnroom * 2, dtype=float)
+		extern_node = np.zeros(num_spawnroom, dtype=int)
+		entrance_y_coords = np.zeros(num_spawnroom + 1, dtype=int)
+		spawnroom_areas_ids = np.zeros((num_areas, num_spawnroom + 1), dtype=int)
+		spawnroom_id = 0
 		for v in vlist:
 			index2coord[0][v.id] = v.coords.x
 			index2coord[1][v.id] = v.coords.y
@@ -316,56 +337,123 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 			node_width[v.id] = v.width
 
 			if v.type == MapEncoding.SPAWNROOM:
-				starting_x_range = [v.coords.northwest[0], v.coords.southeast[0]]
-				starting_z_range = [v.coords.northwest[1], v.coords.southeast[1]]
-				extern_node = v.id
-				entrance_y_coords = v.coords.y
+				starting_x_range[spawnroom_id * 2] = v.coords.northwest[0]
+				starting_x_range[spawnroom_id * 2 + 1] = v.coords.southeast[0]
+				starting_z_range[spawnroom_id * 2] = v.coords.northwest[1]
+				starting_z_range[spawnroom_id * 2 + 1] = v.coords.southeast[1]
+				extern_node[spawnroom_id] = v.id
+				entrance_y_coords[spawnroom_id] = v.coords.y
+				spawnroom_areas_ids[v.area][spawnroom_areas_ids[v.area][0]+1] = v.id
+				spawnroom_areas_ids[v.area][0] = spawnroom_areas_ids[v.area][0] + 1
+
+				spawnroom_id = spawnroom_id + 1
+
+		autogenerated_defines.write("#define GET_SPAWNROOM_ID_FOR_VECTORS(x) ((x == ")
+		for i, node in enumerate(extern_node):
+			autogenerated_defines.write(str(node) + " ? " + str(i) + ":")
+			if i < len(extern_node) - 1:
+				autogenerated_defines.write(" (x == ")
+		autogenerated_defines.write(" -1")
+
+		for _ in extern_node:
+			autogenerated_defines.write(")")
+		autogenerated_defines.write(")\n")
+
+		autogenerated_defines.write("#define CHECK_IS_SPAWNROOM(x) ((x == ")
+		for i, node in enumerate(extern_node):
+			autogenerated_defines.write(str(node) + " ? 1:")
+			if i < len(extern_node) - 1:
+				autogenerated_defines.write(" (x == ")
+		autogenerated_defines.write(" 0")
+
+		for _ in extern_node:
+			autogenerated_defines.write(")")
+		autogenerated_defines.write(")\n")
 
 		distributions = {"No swab": -1, "No quarantine": -1, "Deterministic": 0, "Exponential": 1, "Uniform": 2, "Truncated Positive Normal": 3}
 
 		compartments = {"S": 0, "E": 1, "I": 2, "R": 3, "D": 4}
 
 		disease = WHOLEmodel["disease"]
-		compartmental_model_name = disease["Name"][0]
+		compartmental_model_name = disease[0]["disease_model_name"][0]
+
+		autogenerated_defines.write("#define RISK_CLASSES " + str(len(disease)) + "\n\n")
+
+		if "E" in compartmental_model_name:
+			autogenerated_defines.write("#define INCUBATION\n")
+
+		if "D" in compartmental_model_name:
+			autogenerated_defines.write("#define FATALITY\n")
+
+		if compartmental_model_name.count("S") == 2:
+			autogenerated_defines.write("#define REINFECTION\n")
+
+		autogenerated_defines.write("\n")
 
 		disease_states = len(compartments.keys())
 		compartmental_model = np.zeros(disease_states, dtype=int)
 
-		a, b = parse_distribution(disease["gamma_time"][0], disease["gamma_dist"][0])
-		mean_infection_days_time = [int(np.round(1 / a)), int(np.round(1 / b)) if b > 0 else 0]
-		mean_infection_days_dist = distributions[disease["gamma_dist"][0]]
+		proportions = np.full(len(disease) + 1, 1.0, dtype=float)
+		virus_severity = np.zeros(len(disease) + 1, dtype=float)
+		contamination_risk = np.zeros(len(disease) + 1, dtype=float)
+		risk_const = np.zeros(len(disease) + 1, dtype=float)
+		mean_infection_days_time = np.zeros(len(disease) * 2 + 1, dtype=int)
+		mean_infection_days_dist = np.zeros(len(disease) + 1, dtype=int)
+		mean_incubation_days_time = np.zeros(len(disease) * 2 + 1, dtype=int)
+		mean_incubation_days_dist = np.zeros(len(disease) + 1, dtype=int)
+		mean_fatality_days_time = np.zeros(len(disease) * 2 + 1, dtype=int)
+		mean_fatality_days_dist = np.zeros(len(disease) + 1, dtype=int)
+		mean_end_of_immunization_days_time = np.zeros(len(disease) * 2 + 1, dtype=int)
+		mean_end_of_immunization_days_dist = np.zeros(len(disease) + 1, dtype=int)
 
-		mean_incubation_days_time = [0, 0]
-		mean_incubation_days_dist = 0
-		mean_fatality_days_time = [0, 0]
-		mean_fatality_days_dist = 0
-		mean_end_of_immunization_days_time = [0, 0]
-		mean_end_of_immunization_days_dist = 0
-		if "E" in compartmental_model_name:
-			autogenerated_defines.write("#define INCUBATION\n")
-			a, b = parse_distribution(disease["alpha_time"][0], disease["alpha_dist"][0])
-			mean_incubation_days_time = [int(np.round(1 / a)), int(np.round(1 / b)) if b > 0 else 0]
-			mean_incubation_days_dist = distributions[disease["alpha_dist"][0]]
+		for disease_idx, disease_dict in enumerate(disease):
+			proportions[disease_idx + 1] = proportions[disease_idx] - float(disease_dict["proportion"][0])
+			virus_severity[disease_idx] = float(disease_dict["virus_severity"][0])
+			contamination_risk[disease_idx] = 1 - (1 - float(disease_dict["beta_contact"][0])) ** (1 / (60 / step))
+			risk_const[disease_idx] = float(disease_dict["beta_aerosol"][0])
 
-		if "D" in compartmental_model_name:
-			autogenerated_defines.write("#define FATALITY\n")
-			a, b = parse_distribution(disease["lambda_time"][0], disease["lambda_dist"][0])
-			mean_fatality_days_time = [int(np.round(1 / a)), int(np.round(1 / b)) if b > 0 else 0]
-			mean_fatality_days_dist = distributions[disease["lambda_dist"][0]]
+			a, b = parse_distribution(disease_dict["gamma_time"][0], disease_dict["gamma_dist"][0])
+			mean_infection_days_time[disease_idx * 2] = int(np.round(1 / a))
+			mean_infection_days_time[disease_idx * 2 + 1] = int(np.round(1 / b)) if b > 0 else 0
+			mean_infection_days_dist[disease_idx] = distributions[disease_dict["gamma_dist"][0]]
 
-		if compartmental_model_name.count("S") == 2:
-			autogenerated_defines.write("#define REINFECTION\n")
-			a, b = parse_distribution(disease["nu_time"][0], disease["nu_dist"][0])
-			mean_end_of_immunization_days_time = [int(np.round(1 / a)), int(np.round(1 / b)) if b > 0 else 0]
-			mean_end_of_immunization_days_dist = distributions[disease["nu_dist"][0]]
+			if "E" in compartmental_model_name:
+				a, b = parse_distribution(disease_dict["alpha_time"][0], disease_dict["alpha_dist"][0])
+				mean_incubation_days_time[disease_idx * 2] = int(np.round(1 / a))
+				mean_incubation_days_time[disease_idx * 2 + 1] = int(np.round(1 / b)) if b > 0 else 0
+				mean_incubation_days_dist[disease_idx] = distributions[disease_dict["alpha_dist"][0]]
 
-		autogenerated_defines.write("\n")
+			if "D" in compartmental_model_name:
+				a, b = parse_distribution(disease_dict["lambda_time"][0], disease_dict["lambda_dist"][0])
+				mean_fatality_days_time[disease_idx * 2] = int(np.round(1 / a))
+				mean_fatality_days_time[disease_idx * 2 + 1] = int(np.round(1 / b)) if b > 0 else 0
+				mean_fatality_days_dist[disease_idx] = distributions[disease_dict["lambda_dist"][0]]
+
+			if compartmental_model_name.count("S") == 2:
+				a, b = parse_distribution(disease_dict["nu_time"][0], disease_dict["nu_dist"][0])
+				mean_end_of_immunization_days_time[disease_idx * 2] = int(np.round(1 / a))
+				mean_end_of_immunization_days_time[disease_idx * 2 + 1] = int(np.round(1 / b)) if b > 0 else 0
+				mean_end_of_immunization_days_dist[disease_idx] = distributions[disease_dict["nu_dist"][0]]
+
+		proportions[len(disease)] = 0.0
+		#print(proportions)
 
 		outside_contagion = pd.DataFrame(WHOLEmodel["outside_contagion"])
 
-		perc_inf_df = pd.DataFrame(data={'day': range(1, days+1), "percentage_infected": np.zeros(days)})
+		perc_inf_df = pd.DataFrame(data={'day': range(1, days+2), "percentage_infected": np.zeros(days+1)})
 		if len(outside_contagion) > 0:
-			perc_inf_df = outside_contagion.iloc[:days, :]
+			# Extract the percentage_infected column if it exists, otherwise take the second column
+			if "percentage_infected" in outside_contagion.columns:
+				values = pd.to_numeric(outside_contagion.iloc[:days, outside_contagion.columns.get_loc("percentage_infected")], errors='coerce').values
+				perc_inf_df.loc[:days-1, "percentage_infected"] = values
+			elif len(outside_contagion.columns) > 1:
+				# Use the second column (index 1) if first is 'day'
+				values = pd.to_numeric(outside_contagion.iloc[:days, 1], errors='coerce').values
+				perc_inf_df.loc[:days-1, "percentage_infected"] = values
+			else:
+				# Use first column as fallback
+				values = pd.to_numeric(outside_contagion.iloc[:days, 0], errors='coerce').values
+				perc_inf_df.loc[:days-1, "percentage_infected"] = values
 
 		mask_types = {"No mask": 0, "Surgical mask": 1, "FFP2 mask": 2}
 
@@ -373,15 +461,14 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 
 		total_number_of_agents_types = len(agents.keys())
 		num_rooms_types = len(WHOLEmodel["types"]) + 4
-		num_areas = len(WHOLEmodel["areas"])
 
 		flow_length = 2
 		hours_schedule_length = 2
 		event_length = 2
 		for agent_name, agent_info in agents.items():
-			deterministic_flow = pd.DataFrame(agent_info["DeterFlow"]).sort_values(by=["FlowID","Flow"])
-			flowid_counts = deterministic_flow["FlowID"].value_counts()
-			flow_length = max(flowid_counts.max(), flow_length)
+			determined_flow = pd.DataFrame(agent_info["DeterFlow"]).sort_values(by=["FlowID","Flow"])
+			flowid_counts = determined_flow["FlowID"].value_counts()
+			flow_length = flow_length + flowid_counts.max()
 
 			entry_exit_time = agent_info["EntryExitTime"]
 			day_counts = Counter(item['Days'] for item in entry_exit_time)
@@ -390,7 +477,6 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 
 			event_length = max(len(agent_info["RandFlow"]), event_length)
 
-		flow_length = flow_length * 2
 		hours_schedule_length = hours_schedule_length * 2
 		event_length = event_length * 2
 
@@ -398,28 +484,58 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 		autogenerated_defines.write("#define HOURS_SCHEDULE_LENGTH " + str(hours_schedule_length) + "\n\n")
 		autogenerated_defines.write("#define EVENT_LENGTH " + str(event_length) + "\n\n")
 
-		env_flow = np.full((total_number_of_agents_types, days_in_a_week, flow_length), -1, dtype=int)
-		env_flow_area = np.full((total_number_of_agents_types, days_in_a_week, flow_length), -1, dtype=int)
-		env_flow_distr = np.full((total_number_of_agents_types, days_in_a_week, flow_length), -1, dtype=int)
-		env_flow_distr_firstparam = np.full((total_number_of_agents_types, days_in_a_week, flow_length), -1, dtype=int)
-		env_flow_distr_secondparam = np.full((total_number_of_agents_types, days_in_a_week, flow_length), -1, dtype=int)
-		env_activity_type = np.full((total_number_of_agents_types, days_in_a_week, flow_length), 1, dtype=float)
-		env_hours_schedule = np.zeros((total_number_of_agents_types, days_in_a_week, hours_schedule_length), dtype=int)
+		total_number_of_agents = 0
+		number_of_agents_by_type = np.zeros(total_number_of_agents_types+1, dtype=int)
+		max_number_of_agents_subtype = 1
+		for index, (agent_name, agent_info) in enumerate(agents.items()):
+			entry_exit_time = pd.DataFrame(agent_info["EntryExitTime"])
+			if "Rate" in agent_info["entry_type"][0]:
+				continue
+
+			max_number_of_agents_subtype = max(max_number_of_agents_subtype, len(entry_exit_time["Shift"].unique()))
+
+			for shift in entry_exit_time["Shift"].unique():
+				mask = np.array(entry_exit_time["Shift"] == shift)
+				n = int(entry_exit_time[mask]["NumAgent"].iloc[0])
+
+				number_of_agents_by_type[index] = n
+				total_number_of_agents = total_number_of_agents + n
+
+		number_of_agents_by_type[total_number_of_agents_types] = total_number_of_agents
+		num_risk_classes = len(disease)
+
+		env_flow = np.full((total_number_of_agents_types, max_number_of_agents_subtype, days_in_a_week, flow_length), -1, dtype=int)
+		env_flow_area = np.full((total_number_of_agents_types, max_number_of_agents_subtype, days_in_a_week, flow_length), -1, dtype=int)
+		env_flow_agentlinked = np.full((total_number_of_agents_types, max_number_of_agents_subtype, days_in_a_week, flow_length), -1, dtype=int)
+		env_flow_agentlinked_type = np.full((total_number_of_agents_types, max_number_of_agents_subtype, days_in_a_week, flow_length), -1, dtype=int)
+		env_flow_agentlinked_timeout = np.full((total_number_of_agents_types, max_number_of_agents_subtype, days_in_a_week, flow_length), -1, dtype=int)
+		env_flow_agentlinked_timeout_behave = np.full((total_number_of_agents_types, max_number_of_agents_subtype, days_in_a_week, flow_length), -1, dtype=int)
+		env_flow_distr = np.full((total_number_of_agents_types, max_number_of_agents_subtype, days_in_a_week, flow_length), -1, dtype=int)
+		env_flow_distr_firstparam = np.full((total_number_of_agents_types, max_number_of_agents_subtype, days_in_a_week, flow_length), -1, dtype=int)
+		env_flow_distr_secondparam = np.full((total_number_of_agents_types, max_number_of_agents_subtype, days_in_a_week, flow_length), -1, dtype=int)
+		env_activity_type = np.full((total_number_of_agents_types, max_number_of_agents_subtype, days_in_a_week, flow_length), 1, dtype=float)
+		env_hours_schedule = np.zeros((total_number_of_agents_types, max_number_of_agents_subtype, days_in_a_week, hours_schedule_length), dtype=int)
 		env_birth_rates_distr =  np.full((total_number_of_agents_types, days_in_a_week, hours_schedule_length), -1, dtype=int)
 		env_birth_rates_distr_firstparam =  np.full((total_number_of_agents_types, days_in_a_week, hours_schedule_length), -1, dtype=int)
 		env_birth_rates_distr_secondparam =  np.full((total_number_of_agents_types, days_in_a_week, hours_schedule_length), -1, dtype=int)
 
 		env_events = np.full((total_number_of_agents_types, event_length), -1, dtype=int)
 		env_events_area = np.full((total_number_of_agents_types, event_length), -1, dtype=int)
-		env_events_probability = np.zeros((total_number_of_agents_types, event_length), dtype=float)
+		env_events_probability = np.zeros((total_number_of_agents_types, event_length), dtype=np.float64)
 		env_events_activity = np.zeros((total_number_of_agents_types, event_length), dtype=float)
 		env_events_starttime = np.full((total_number_of_agents_types, event_length), 0, dtype=int)
 		env_events_endtime = np.full((total_number_of_agents_types, event_length), steps_in_a_day-1, dtype=int)
+		env_events_agentlinked = np.full((total_number_of_agents_types, event_length), -1, dtype=int)
+		env_events_agentlinked_type = np.full((total_number_of_agents_types, event_length), -1, dtype=int)
+		env_events_agentlinked_timeout = np.full((total_number_of_agents_types, event_length), -1, dtype=int)
+		env_events_agentlinked_timeout_behave = np.full((total_number_of_agents_types, event_length), -1, dtype=int)
 		env_events_distr = np.full((total_number_of_agents_types, event_length), -1, dtype=int)
 		env_events_distr_firstparam = np.full((total_number_of_agents_types, event_length), -1, dtype=int)
 		env_events_distr_secondparam = np.full((total_number_of_agents_types, event_length), -1, dtype=int)
 
 		env_ventilation = np.zeros((days, num_areas, num_rooms_types), dtype=float)
+		env_sterilisation = np.zeros((days, num_areas, num_rooms_types), dtype=float)
+		env_air = np.zeros((days, num_areas, num_rooms_types), dtype=float)
 		env_mask_type = np.full((days, total_number_of_agents_types+1), mask_types["No mask"], dtype=int)
 		env_mask_fraction = np.zeros((days, total_number_of_agents_types+1), dtype=float)
 		env_vaccination_fraction = np.zeros((days, total_number_of_agents_types+1), dtype=float)
@@ -432,35 +548,29 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 		env_swab_distr = np.full((days, total_number_of_agents_types+1), -1, dtype=int)
 		env_swab_distr_firstparam = np.full((days, total_number_of_agents_types+1), -1, dtype=float)
 		env_swab_distr_secondparam = np.full((days, total_number_of_agents_types+1), -1, dtype=float)
-		env_quarantine_days_distr = np.full((days, total_number_of_agents_types+1), -1, dtype=int)
-		env_quarantine_days_distr_firstparam = np.full((days, total_number_of_agents_types+1), -1, dtype=int)
-		env_quarantine_days_distr_secondparam = np.full((days, total_number_of_agents_types+1), -1, dtype=int)
-		env_quarantine_swab_sensitivity = np.zeros((days, total_number_of_agents_types+1), dtype=float)
-		env_quarantine_swab_specificity = np.zeros((days, total_number_of_agents_types+1), dtype=float)
-		env_quarantine_swab_days_distr = np.full((days, total_number_of_agents_types+1), -1, dtype=int)
-		env_quarantine_swab_days_distr_firstparam = np.full((days, total_number_of_agents_types+1), -1, dtype=float)
-		env_quarantine_swab_days_distr_secondparam = np.full((days, total_number_of_agents_types+1), -1, dtype=float)
-		env_room_for_quarantine_type = np.full((days, total_number_of_agents_types+1), -1, dtype=int)
-		env_room_for_quarantine_area = np.full((days, total_number_of_agents_types+1), -1, dtype=int)
+		env_quarantine_days_distr = np.full((days, total_number_of_agents_types+1, num_risk_classes), -1, dtype=int)
+		env_quarantine_days_distr_firstparam = np.full((days, total_number_of_agents_types+1, num_risk_classes), -1, dtype=int)
+		env_quarantine_days_distr_secondparam = np.full((days, total_number_of_agents_types+1, num_risk_classes), -1, dtype=int)
+		env_quarantine_swab_sensitivity = np.zeros((days, total_number_of_agents_types+1, num_risk_classes), dtype=float)
+		env_quarantine_swab_specificity = np.zeros((days, total_number_of_agents_types+1, num_risk_classes), dtype=float)
+		env_quarantine_swab_days_distr = np.full((days, total_number_of_agents_types+1, num_risk_classes), -1, dtype=int)
+		env_quarantine_swab_days_distr_firstparam = np.full((days, total_number_of_agents_types+1, num_risk_classes), -1, dtype=float)
+		env_quarantine_swab_days_distr_secondparam = np.full((days, total_number_of_agents_types+1, num_risk_classes), -1, dtype=float)
+		env_room_for_quarantine_type = np.full((days, total_number_of_agents_types+1, num_risk_classes), -1, dtype=int)
+		env_room_for_quarantine_area = np.full((days, total_number_of_agents_types+1, num_risk_classes), -1, dtype=int)
 		env_external_screening_first = np.zeros((days, total_number_of_agents_types+1), dtype=float)
 		env_external_screening_second = np.zeros((days, total_number_of_agents_types+1), dtype=float)
 
-		total_agents_estimation = 0
-
 		rooms_whatif = pd.DataFrame(WHOLEmodel["rooms_whatif"])
-		for row in rooms_whatif["Ventilation"]:
-			(type, area) = (types_IDs[row[0].split("-")[0]]["ID"], areas[row[0].split("-")[1]]["ID"])
-			
-			env_ventilation[:, area, type] = [int(r) / 3600 for r in row[1:]]
+		rooms_type_area = [row[0] for row in rooms_whatif.loc["Ventilation", "Ventilation"]]
+		for col in rooms_whatif.columns:
+			for id_room, room in enumerate(rooms_type_area):
+				if col == "Ventilation":
+					(type, area) = (types_IDs[room.split("-")[0]]["ID"], areas[room.split("-")[1]]["ID"])
 
-		total_number_of_agents = 0
-		number_of_agents_by_type = np.zeros(total_number_of_agents_types+1, dtype=int)
-		for index, (agent_name, agent_info) in enumerate(agents.items()):
-			n = int(agent_info["NumAgent"][0])
-			number_of_agents_by_type[index] = n
-			total_number_of_agents = total_number_of_agents + n
-		
-		number_of_agents_by_type[total_number_of_agents_types] = total_number_of_agents
+					env_ventilation[:, area, type] = np.array(rooms_whatif.loc["Ventilation", col][id_room][1:], dtype=float) / 3600
+					env_sterilisation[:, area, type] = np.array(rooms_whatif.loc["Sterilisation", col][id_room][1:], dtype=float) / 100
+					env_air[:, area, type] = np.array(rooms_whatif.loc["Air", col][id_room][1:], dtype=float) / 100
 
 		global_resources = np.zeros(len(vlist), dtype=int)
 		global_resources_counter = np.zeros(len(vlist), dtype=int)
@@ -472,131 +582,182 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 		alternative_resources_area_rand = np.full((total_number_of_agents_types, len(vlist)), -2, dtype=int)
 
 		days_of_a_week = {"Monday": 0, "Tuesday": 1, "Wednesday": 2, "Thursday": 3, "Friday": 4, "Saturday": 5, "Sunday": 6}
+		agentlinked_types = {"None": -1, "Accompaniment only": 0, "Accompaniment and stay": 1}
+		agentlinked_timeout_behave_det = {"None": -1, "Proceed alone": 0, "Skip this piece of the flow": 1}
+		agentlinked_timeout_behave_rand = {"None": -1, "Proceed alone": 0, "Skip the event": 2}
 
+		total_agents_estimation = 0
 		agent_names = {}
+		agent_names["None"] = {"ID": -1}
 		with open("agents_file.xml", "w") as agent_file:
 			agent_file.write("<agents>\n")
 			nawar = 0
 			agents_count = 0
 			agent_type_idx = 0
-			for agent_name, agent_info in agents.items():
-				n = int(agent_info["NumAgent"][0])
 
+			for agent_name, _ in agents.items():
 				agent_names[agent_name] = {"ID": agent_type_idx}
+				agent_type_idx = agent_type_idx + 1
 
-
-				deterministic_flow = pd.DataFrame(agent_info["DeterFlow"]).sort_values(by=["FlowID","Flow"])
+			agent_type_idx = 0
+			for agent_name, agent_info in agents.items():
+				determined_flow = pd.DataFrame(agent_info["DeterFlow"]).sort_values(by=["FlowID","Flow"])
 				random_flow = agent_info["RandFlow"]
 				entry_exit_time = agent_info["EntryExitTime"]
-				
-				for weekday, i in days_of_a_week.items():
-					flow_index = 0
 
-					entry_exit_time_weekday = [eetw for eetw in entry_exit_time if eetw["Days"] == weekday]
+				shifts = (pd.DataFrame(entry_exit_time)["Shift"]).unique()
 
-					if entry_exit_time_weekday == []:
-						continue
+				for shift_index, shift in enumerate(shifts):
+					mask = np.array(pd.DataFrame(entry_exit_time)["Shift"] == shift)
+					n = int(pd.DataFrame(entry_exit_time)[mask]["NumAgent"].iloc[0])
 
-					entry_exit_time_weekday = pd.DataFrame(entry_exit_time_weekday)
+					for weekday, i in days_of_a_week.items():
+						flow_index = 0
 
-					if not "Rate" in agent_info["entry_type"][0]:
-						entry_exit_time_weekday["EntryTime"] = entry_exit_time_weekday["EntryTime"].transform(lambda x: int(x.split(":")[0]) * steps_in_a_hour + int(x.split(":")[1]) * steps_in_a_minute)
-						entry_exit_time_weekday = entry_exit_time_weekday.sort_values("EntryTime")
+						entry_exit_time_weekday = [eetw for eetw in entry_exit_time if eetw["Days"] == weekday and eetw["Shift"] == shift]
 
-						for j, eetw in entry_exit_time_weekday.iterrows():
-							flow_type = pd.DataFrame([df for _, df in deterministic_flow.iterrows() if df.loc["FlowID"] == eetw.loc["FlowID"]])
-							env_hours_schedule[agent_type_idx][i][2 * j] = eetw.loc["EntryTime"]
+						if entry_exit_time_weekday == []:
+							continue
 
-							if j > 0:
-								env_flow_distr[agent_type_idx][i][flow_index-1] = distributions["Deterministic"]
-								env_flow_distr_firstparam[agent_type_idx][i][flow_index-1] = 0
-								env_flow_distr_secondparam[agent_type_idx][i][flow_index-1] = 0
-							
-							for k, f in flow_type.iterrows():
+						entry_exit_time_weekday = pd.DataFrame(entry_exit_time_weekday)
+
+						if not "Rate" in agent_info["entry_type"][0]:
+							entry_exit_time_weekday["EntryTime"] = entry_exit_time_weekday["EntryTime"].transform(lambda x: int(x.split(":")[0]) * steps_in_a_hour + int(x.split(":")[1]) * steps_in_a_minute)
+							entry_exit_time_weekday = entry_exit_time_weekday.sort_values("EntryTime")
+
+							for j, eetw in entry_exit_time_weekday.iterrows():
+								flow_type = pd.DataFrame([df for _, df in determined_flow.iterrows() if df.loc["FlowID"] == eetw.loc["FlowID"]])
+								env_hours_schedule[agent_type_idx][shift_index][i][2 * j] = eetw.loc["EntryTime"]
+
+								if j > 0:
+									env_flow_distr[agent_type_idx][shift_index][i][flow_index-1] = distributions["Deterministic"]
+									env_flow_distr_firstparam[agent_type_idx][shift_index][i][flow_index-1] = 0
+									env_flow_distr_secondparam[agent_type_idx][shift_index][i][flow_index-1] = 0
+
+								for k, f in flow_type.iterrows():
+									ft, fa = f.loc["Room"].strip().split("-")
+
+									a, b = parse_distribution(f.loc["Time"], f.loc["Dist"])
+									env_flow[agent_type_idx][shift_index][i][flow_index] = MapEncoding.to_value(ft.upper())
+									env_flow_area[agent_type_idx][shift_index][i][flow_index] = areas[fa]["ID"]
+									env_flow_agentlinked[agent_type_idx][shift_index][i][flow_index] = agent_names[f.loc["AgentLinked"]]["ID"]
+									env_flow_agentlinked_type[agent_type_idx][shift_index][i][flow_index] = agentlinked_types[f.loc["AgentLinkedType"]]
+									env_flow_agentlinked_timeout[agent_type_idx][shift_index][i][flow_index] = int(f.loc["AgentLinkedTimeout"]) if f.loc["AgentLinkedTimeout"] != "None" else -1
+									env_flow_agentlinked_timeout_behave[agent_type_idx][shift_index][i][flow_index] = agentlinked_timeout_behave_det[f.loc["AgentLinkedTimeoutBehave"]]
+
+									if ft.upper() == "SPAWNROOM" and (k == flow_type.index[-1] or k == flow_type.index[0]):
+										env_flow_distr[agent_type_idx][shift_index][i][flow_index] = distributions["Deterministic"]
+										env_flow_distr_firstparam[agent_type_idx][shift_index][i][flow_index] = 1
+										env_flow_distr_secondparam[agent_type_idx][shift_index][i][flow_index] = 0
+									else:
+										env_flow_distr[agent_type_idx][shift_index][i][flow_index] = distributions[f.loc["Dist"]]
+										env_flow_distr_firstparam[agent_type_idx][shift_index][i][flow_index] = int(a) * steps_in_a_minute
+										env_flow_distr_secondparam[agent_type_idx][shift_index][i][flow_index] = int(b) * steps_in_a_minute
+
+									env_activity_type[agent_type_idx][shift_index][i][flow_index] = f.loc["Activity"]
+
+									flow_index = flow_index + 1
+						else:
+							n = 0
+
+							entry_exit_time_weekday["EntryTime"] = entry_exit_time_weekday["EntryTime"].transform(lambda x: int(x.split(":")[0]) * steps_in_a_hour + int(x.split(":")[1]) * steps_in_a_minute)
+							entry_exit_time_weekday["ExitTime"] = entry_exit_time_weekday["ExitTime"].transform(lambda x: int(x.split(":")[0]) * steps_in_a_hour + int(x.split(":")[1]) * steps_in_a_minute)
+							entry_exit_time_weekday = entry_exit_time_weekday.sort_values("EntryTime")
+
+							for j, eetw in entry_exit_time_weekday.iterrows():
+								env_hours_schedule[agent_type_idx][shift_index][i][2 * j] = eetw.loc["EntryTime"]
+								env_hours_schedule[agent_type_idx][shift_index][i][2 * j + 1] = eetw.loc["ExitTime"]
+
+								a, b = parse_distribution(eetw.loc["RateTime"], eetw.loc["RateDist"])
+								env_birth_rates_distr[agent_type_idx][i][j] = distributions[eetw.loc["RateDist"]]
+								env_birth_rates_distr_firstparam[agent_type_idx][i][j] = int(a)
+								env_birth_rates_distr_secondparam[agent_type_idx][i][j] = int(b)
+
+								total_agents_estimation = total_agents_estimation + distribution_average(eetw.loc["RateDist"], int(a), int(b)) * 2
+
+							for k, f in determined_flow.iterrows():
 								ft, fa = f.loc["Room"].strip().split("-")
 
 								a, b = parse_distribution(f.loc["Time"], f.loc["Dist"])
-								env_flow[agent_type_idx][i][flow_index] = MapEncoding.to_value(ft.upper())
-								env_flow_area[agent_type_idx][i][flow_index] = areas[fa]["ID"]
-								env_flow_distr[agent_type_idx][i][flow_index] = distributions[f.loc["Dist"]]
-								env_flow_distr_firstparam[agent_type_idx][i][flow_index] = int(a) * steps_in_a_minute
-								env_flow_distr_secondparam[agent_type_idx][i][flow_index] = int(b) * steps_in_a_minute
-								env_activity_type[agent_type_idx][i][flow_index] = f.loc["Activity"]
+								env_flow[agent_type_idx][shift_index][i][flow_index] = MapEncoding.to_value(ft.upper())
+								env_flow_area[agent_type_idx][shift_index][i][flow_index] = areas[fa]["ID"]
+								env_flow_agentlinked[agent_type_idx][shift_index][i][flow_index] = agent_names[f.loc["AgentLinked"]]["ID"]
+								env_flow_agentlinked_type[agent_type_idx][shift_index][i][flow_index] = agentlinked_types[f.loc["AgentLinkedType"]]
+								env_flow_agentlinked_timeout[agent_type_idx][shift_index][i][flow_index] = int(f.loc["AgentLinkedTimeout"]) if f.loc["AgentLinkedTimeout"] != "None" else -1
+								env_flow_agentlinked_timeout_behave[agent_type_idx][shift_index][i][flow_index] = agentlinked_timeout_behave_det[f.loc["AgentLinkedTimeoutBehave"]]
+
+								if ft.upper() == "SPAWNROOM" and (k == determined_flow.index[-1] or k == determined_flow.index[0]):
+									env_flow_distr[agent_type_idx][shift_index][i][flow_index] = distributions["Deterministic"]
+									env_flow_distr_firstparam[agent_type_idx][shift_index][i][flow_index] = 1
+									env_flow_distr_secondparam[agent_type_idx][shift_index][i][flow_index] = 0
+								else:
+									env_flow_distr[agent_type_idx][shift_index][i][flow_index] = distributions[f.loc["Dist"]]
+									env_flow_distr_firstparam[agent_type_idx][shift_index][i][flow_index] = int(a) * steps_in_a_minute
+									env_flow_distr_secondparam[agent_type_idx][shift_index][i][flow_index] = int(b) * steps_in_a_minute
+
+								env_activity_type[agent_type_idx][shift_index][i][flow_index] = f.loc["Activity"]
 
 								flow_index = flow_index + 1
-					else:
-						n = 0
-						
-						entry_exit_time_weekday["EntryTime"] = entry_exit_time_weekday["EntryTime"].transform(lambda x: int(x.split(":")[0]) * steps_in_a_hour + int(x.split(":")[1]) * steps_in_a_minute)
-						entry_exit_time_weekday["ExitTime"] = entry_exit_time_weekday["ExitTime"].transform(lambda x: int(x.split(":")[0]) * steps_in_a_hour + int(x.split(":")[1]) * steps_in_a_minute)
-						entry_exit_time_weekday = entry_exit_time_weekday.sort_values("EntryTime")
 
-						for j, eetw in entry_exit_time_weekday.iterrows():
-							env_hours_schedule[agent_type_idx][i][2 * j] = eetw.loc["EntryTime"]
-							env_hours_schedule[agent_type_idx][i][2 * j + 1] = eetw.loc["ExitTime"]
-							
-							a, b = parse_distribution(eetw.loc["RateTime"], eetw.loc["RateDist"])
-							env_birth_rates_distr[agent_type_idx][i][j] = distributions[eetw.loc["RateDist"]]
-							env_birth_rates_distr_firstparam[agent_type_idx][i][j] = int(a)
-							env_birth_rates_distr_secondparam[agent_type_idx][i][j] = int(b)
+						e = len(random_flow) - 1
+						for rf in random_flow:
+							if rf["Room"] == "Do nothing":
+									continue
 
-							total_agents_estimation = total_agents_estimation + distribution_average(eetw.loc["RateDist"], int(a), int(b)) * 2
-									
-						for k, f in deterministic_flow.iterrows():
-							ft, fa = f.loc["Room"].strip().split("-")
+							room = rf["Room"].strip().split("-")
 
-							a, b = parse_distribution(f.loc["Time"], f.loc["Dist"])
-							env_flow[agent_type_idx][i][flow_index] = MapEncoding.to_value(ft.upper())
-							env_flow_area[agent_type_idx][i][flow_index] = areas[fa]["ID"]
-							env_flow_distr[agent_type_idx][i][flow_index] = distributions[f.loc["Dist"]]
-							env_flow_distr_firstparam[agent_type_idx][i][flow_index] = int(a) * steps_in_a_minute
-							env_flow_distr_secondparam[agent_type_idx][i][flow_index] = int(b) * steps_in_a_minute
-							env_activity_type[agent_type_idx][i][flow_index] = f.loc["Activity"]
+							a, b = parse_distribution(rf["Time"], rf["Dist"])
 
-							flow_index = flow_index + 1
+							entry_time = int(rf["TimeSlot"].split("-")[0].split(":")[0]) * steps_in_a_hour + int(rf["TimeSlot"].split("-")[0].split(":")[1]) * steps_in_a_minute
+							exit_time = int(rf["TimeSlot"].split("-")[1].split(":")[0]) * steps_in_a_hour + int(rf["TimeSlot"].split("-")[1].split(":")[1]) * steps_in_a_minute
 
-					e = len(random_flow) - 1
-					for rf in random_flow:
-						if rf["Room"] == "Do nothing":
-								continue
-	
-						room = rf["Room"].strip().split("-")
-	
-						a, b = parse_distribution(rf["Time"], rf["Dist"])
-	
-						env_events[agent_type_idx][e] = MapEncoding.to_value(room[0].upper())
-						env_events_area[agent_type_idx][e] = areas[room[1]]["ID"]
-						env_events_probability[agent_type_idx][e] = float(rf["Weight"])
-						env_events_activity[agent_type_idx][e] = rf["Activity"]
-						env_events_starttime[agent_type_idx][e] = int(rf["TimeSlot"].split("-")[0].split(":")[0]) * steps_in_a_hour + int(rf["TimeSlot"].split("-")[0].split(":")[1]) * steps_in_a_minute
-						env_events_endtime[agent_type_idx][e] = int(rf["TimeSlot"].split("-")[1].split(":")[0]) * steps_in_a_hour + int(rf["TimeSlot"].split("-")[1].split(":")[1]) * steps_in_a_minute
-						env_events_distr[agent_type_idx][e] = distributions[rf["Dist"]]
-						env_events_distr_firstparam[agent_type_idx][e] = int(a) * steps_in_a_minute
-						env_events_distr_secondparam[agent_type_idx][e] = int(b) * steps_in_a_minute
+							if int(rf["TimeSlot"].split("-")[1].split(":")[0]) == 23 and int(rf["TimeSlot"].split("-")[1].split(":")[1]) == 59:
+								exit_time = exit_time - steps_in_a_minute
 
-						e = e - 1
-					
-					env_events[agent_type_idx][0] = 0
-					env_events_area[agent_type_idx][0] = -1
-					env_events_activity[agent_type_idx][0] = 1.0
-					env_events_starttime[agent_type_idx][0] = 0
-					env_events_endtime[agent_type_idx][0] = steps_in_a_day - 1
-					env_events_probability[agent_type_idx][0] = 0
-					env_events_distr[agent_type_idx][0] = distributions["Deterministic"]
-					env_events_distr_firstparam[agent_type_idx][0] = 0
-					env_events_distr_secondparam[agent_type_idx][0] = 0
+							# To fix, this is not correct
+							times, unit_measure = rf["Times"].split(" ")
+							times = np.float64(times)
+							weight = np.float64(0.0)
+							if "minute" in unit_measure:
+								weight = times / np.float64(steps_in_a_minute)
 
-				if n > 0:
-					total_agents_estimation = total_agents_estimation + n
+							if "hour" in unit_measure:
+								weight = times / (np.float64(steps_in_a_minute) * np.float64(steps_in_a_hour))
 
-				for i in range(n):
-					agent_file.write("\t<xagent>\n")
-					agent_file.write("\t\t<name>pedestrian</name>\n")
-					agent_file.write("\t\t<contacts_id>" + str(agents_count) + "</contacts_id>\n")
-					agent_file.write("\t\t<agent_type>" + str(agent_type_idx) + "</agent_type>\n")
-					agent_file.write("\t</xagent>\n")
+							if "day" in unit_measure:
+								weight = times / np.float64(exit_time - entry_time)
 
-					agents_count = agents_count + 1
+							if "week" in unit_measure:
+								weight = times / (np.float64(exit_time - entry_time) * np.float64(days_in_a_week))
+
+							env_events[agent_type_idx][e] = MapEncoding.to_value(room[0].upper())
+							env_events_area[agent_type_idx][e] = areas[room[1]]["ID"]
+							env_events_probability[agent_type_idx][e] = weight
+							env_events_activity[agent_type_idx][e] = rf["Activity"]
+							env_events_starttime[agent_type_idx][e] = entry_time
+							env_events_endtime[agent_type_idx][e] = exit_time
+							env_events_agentlinked[agent_type_idx][e] = agent_names[rf["AgentLinked"]]["ID"]
+							env_events_agentlinked_type[agent_type_idx][e] = agentlinked_types[rf["AgentLinkedType"]]
+							env_events_agentlinked_timeout[agent_type_idx][e] = int(rf["AgentLinkedTimeout"]) if rf["AgentLinkedTimeout"] != "None" else -1
+							env_events_agentlinked_timeout_behave[agent_type_idx][e] = agentlinked_timeout_behave_rand[rf["AgentLinkedTimeoutBehave"]]
+							env_events_distr[agent_type_idx][e] = distributions[rf["Dist"]]
+							env_events_distr_firstparam[agent_type_idx][e] = int(a) * steps_in_a_minute
+							env_events_distr_secondparam[agent_type_idx][e] = int(b) * steps_in_a_minute
+
+							e = e - 1
+
+					if n > 0:
+						total_agents_estimation = total_agents_estimation + n
+
+					for i in range(n):
+						agent_file.write("\t<xagent>\n")
+						agent_file.write("\t\t<name>pedestrian</name>\n")
+						agent_file.write("\t\t<contacts_id>" + str(agents_count) + "</contacts_id>\n")
+						agent_file.write("\t\t<agent_type>" + str(agent_type_idx) + "</agent_type>\n")
+						agent_file.write("\t\t<agent_subtype>" + str(shift_index) + "</agent_subtype>\n")
+						agent_file.write("\t</xagent>\n")
+
+						agents_count = agents_count + 1
 
 				if "Rate" in agent_info["entry_type"][0]:
 					nawar = nawar + 1
@@ -606,7 +767,7 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 			agent_file.write("</agents>\n")
 
 		initial_infected = WHOLEmodel["initial_infected"]
-		
+
 		initial_infected_agents = np.zeros(total_number_of_agents_types+1, dtype=int)
 		for row in initial_infected:
 			if row[0] != "Random":
@@ -626,6 +787,14 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 		autogenerated_variables_names.write("#define VELX \"velx\"\n")
 		autogenerated_variables_names.write("#define VELY \"vely\"\n")
 		autogenerated_variables_names.write("#define VELZ \"velz\"\n")
+		autogenerated_variables_names.write("#define STEER_X \"steerx\"\n")
+		autogenerated_variables_names.write("#define STEER_Y \"steery\"\n")
+		autogenerated_variables_names.write("#define STEER_Z \"steerz\"\n")
+		autogenerated_variables_names.write("#define X_PREV \"x_prev\"\n")
+		autogenerated_variables_names.write("#define Y_PREV \"y_prev\"\n")
+		autogenerated_variables_names.write("#define Z_PREV \"z_prev\"\n")
+		autogenerated_variables_names.write("#define CAN_MOVE \"can_move\"\n")
+		autogenerated_variables_names.write("#define SKIP_FLOW \"skip_flow\"\n")
 		autogenerated_variables_names.write("#define QUANTA_INHALED \"quanta_inhaled\"\n")
 		autogenerated_variables_names.write("#define FINAL_TARGET \"final_target\"\n")
 		autogenerated_variables_names.write("#define INTERMEDIATE_TARGET_X \"intermediate_targets_x\"\n")
@@ -641,7 +810,7 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 		autogenerated_variables_names.write("#define FATALITY_DAYS \"fatality_days\"\n")
 		autogenerated_variables_names.write("#define END_OF_IMMUNIZATION_DAYS \"end_of_immunization_days\"\n")
 		autogenerated_variables_names.write("#define INIT \"init\"\n")
-		autogenerated_variables_names.write("#define INFECTED_CONTACTS_STEPS \"infected_contacts_steps\"\n")
+		autogenerated_variables_names.write("#define INFECTED_CONTACT \"infected_contact\"\n")
 		autogenerated_variables_names.write("#define ANIMATE_DIR \"animate_dir\"\n")
 		autogenerated_variables_names.write("#define CONTACTS_ID \"contacts_id\"\n")
 		autogenerated_variables_names.write("#define DISEASE_STATE \"disease_state\"\n")
@@ -649,6 +818,7 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 		autogenerated_variables_names.write("#define ROOM_FOR_QUARANTINE_INDEX \"room_for_quarantine_index\"\n")
 		autogenerated_variables_names.write("#define ACTIVITY_TYPE \"activity_type\"\n")
 		autogenerated_variables_names.write("#define AGENT_TYPE \"agent_type\"\n")
+		autogenerated_variables_names.write("#define AGENT_SUBTYPE \"agent_subtype\"\n")
 		autogenerated_variables_names.write("#define AGENT_WITH_A_RATE \"agent_with_a_rate\"\n")
 		autogenerated_variables_names.write("#define SEVERITY \"severity\"\n")
 		autogenerated_variables_names.write("#define QUARANTINE \"quarantine\"\n")
@@ -658,12 +828,27 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 		autogenerated_variables_names.write("#define JUST_EXITED_FROM_QUARANTINE \"just_exited_from_quarantine\"\n")
 		autogenerated_variables_names.write("#define WEEK_DAY_FLOW \"week_day_flow\"\n")
 		autogenerated_variables_names.write("#define IN_AN_EVENT \"in_an_event\"\n")
+		autogenerated_variables_names.write("#define EVENT_ID \"event_id\"\n")
 		autogenerated_variables_names.write("#define ACTUAL_EVENT_NODE \"actual_event_node\"\n")
 		autogenerated_variables_names.write("#define WAITING_ROOM_TIME \"waiting_room_time\"\n")
 		autogenerated_variables_names.write("#define ENTRY_EXIT_FLAG \"entry_exit_flag\"\n")
 		autogenerated_variables_names.write("#define WAITING_ROOM_FLAG \"waiting_room_flag\"\n")
 		autogenerated_variables_names.write("#define NODE_WAITING_FOR \"node_waiting_for\"\n")
 		autogenerated_variables_names.write("#define EXITED_FROM_ENVIRONMENT \"exited_from_environment\"\n")
+		autogenerated_variables_names.write("#define REQUESTED_SUPPORT \"requested_support\"\n")
+		autogenerated_variables_names.write("#define REQUESTED_TYPE \"requested_type\"\n")
+		autogenerated_variables_names.write("#define REQUESTED_SUPPORT_EVENT_WITH_FLOW \"requested_support_event_with_flow\"\n")
+		autogenerated_variables_names.write("#define SUPPORT_TIME_EVENT \"support_time_event\"\n")
+		autogenerated_variables_names.write("#define CURRENTLY_SUPPORTED \"currently_supported\"\n")
+		autogenerated_variables_names.write("#define ON_THE_WAY_TO_SUPPORT \"on_the_way_to_support\"\n")
+		autogenerated_variables_names.write("#define REQUEST_NODE \"request_node\"\n")
+		autogenerated_variables_names.write("#define REQUEST_TIME \"request_time\"\n\n")
+		autogenerated_variables_names.write("#define REQUEST_WAITING_TIME \"request_waiting_time\"\n\n")
+		autogenerated_variables_names.write("#define REQUEST_WAITING_TIME_BEHAVE \"request_waiting_time_behave\"\n\n")
+		autogenerated_variables_names.write("#define RISK_CLASS \"risk_class\"\n\n")
+		autogenerated_variables_names.write("#define DAY_GENERATED \"DAY_GENERATED\"\n\n")
+
+		autogenerated_variables_names.write("#define QUANTA_CONCENTRATION \"quanta_concentration\"\n\n")
 
 
 		autogenerated_defines.write("#define TOTAL_AGENTS_ESTIMATION " + str(total_agents_estimation) + "\n\n")
@@ -674,34 +859,47 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 		for col in agents_whatif.columns:
 			for agent_name, _ in agents.items():
 				if col == "Mask":
-					env_mask_type[:, agent_names[agent_name]["ID"]] = [mask_types[mask] for mask in agents_whatif.loc["Type", col][agent_names[agent_name]["ID"]][1:]]
-					env_mask_fraction[:, agent_names[agent_name]["ID"]] = agents_whatif.loc["Fraction", col][agent_names[agent_name]["ID"]][1:]
+					env_mask_type[:, agent_names[agent_name]["ID"]] = [mask_types[mask] for mask in agents_whatif.loc["Type", col][initial_agent_order[agent_name]][1:]]
+					env_mask_fraction[:, agent_names[agent_name]["ID"]] = agents_whatif.loc["Fraction", col][initial_agent_order[agent_name]][1:]
 				if col == "Vaccination":
-					env_vaccination_fraction[:, agent_names[agent_name]["ID"]] = agents_whatif.loc["Fraction", col][agent_names[agent_name]["ID"]][1:]
-					env_vaccination_efficacy[:, agent_names[agent_name]["ID"]] = agents_whatif.loc["Efficacy", col][agent_names[agent_name]["ID"]][1:]
-					env_vaccination_end_of_immunization_distr[:, agent_names[agent_name]["ID"]] = [distributions[distr.split(", ")[0]] for distr in agents_whatif.loc["Coverage Dist.Days", col][agent_names[agent_name]["ID"]][1:]]
-					env_vaccination_end_of_immunization_distr_firstparam[:, agent_names[agent_name]["ID"]] = [param.split(", ")[1] for param in agents_whatif.loc["Coverage Dist.Days", col][agent_names[agent_name]["ID"]][1:]]
-					env_vaccination_end_of_immunization_distr_secondparam[:, agent_names[agent_name]["ID"]] = [param.split(", ")[2] for param in agents_whatif.loc["Coverage Dist.Days", col][agent_names[agent_name]["ID"]][1:]]
+					env_vaccination_fraction[:, agent_names[agent_name]["ID"]] = agents_whatif.loc["Fraction", col][initial_agent_order[agent_name]][1:]
+					env_vaccination_efficacy[:, agent_names[agent_name]["ID"]] = agents_whatif.loc["Efficacy", col][initial_agent_order[agent_name]][1:]
+					env_vaccination_end_of_immunization_distr[:, agent_names[agent_name]["ID"]] = [distributions[distr.split(", ")[0]] for distr in agents_whatif.loc["Coverage Dist.Days", col][initial_agent_order[agent_name]][1:]]
+					env_vaccination_end_of_immunization_distr_firstparam[:, agent_names[agent_name]["ID"]] = [param.split(", ")[1] for param in agents_whatif.loc["Coverage Dist.Days", col][initial_agent_order[agent_name]][1:]]
+					env_vaccination_end_of_immunization_distr_secondparam[:, agent_names[agent_name]["ID"]] = [param.split(", ")[2] for param in agents_whatif.loc["Coverage Dist.Days", col][initial_agent_order[agent_name]][1:]]
 				if col == "Swab":
-					env_swab_sensitivity[:, agent_names[agent_name]["ID"]] = agents_whatif.loc["Sensitivity", col][agent_names[agent_name]["ID"]][1:]
-					env_swab_specificity[:, agent_names[agent_name]["ID"]] = agents_whatif.loc["Specificity", col][agent_names[agent_name]["ID"]][1:]
-					env_swab_distr[:, agent_names[agent_name]["ID"]] = [distributions[distr.split(", ")[0]] for distr in agents_whatif.loc["Dist", col][agent_names[agent_name]["ID"]][1:]]
-					env_swab_distr_firstparam[:, agent_names[agent_name]["ID"]] = [param.split(", ")[1] for param in agents_whatif.loc["Dist", col][agent_names[agent_name]["ID"]][1:]]
-					env_swab_distr_secondparam[:, agent_names[agent_name]["ID"]] = [param.split(", ")[2] for param in agents_whatif.loc["Dist", col][agent_names[agent_name]["ID"]][1:]]
+					env_swab_sensitivity[:, agent_names[agent_name]["ID"]] = agents_whatif.loc["Sensitivity", col][initial_agent_order[agent_name]][1:]
+					env_swab_specificity[:, agent_names[agent_name]["ID"]] = agents_whatif.loc["Specificity", col][initial_agent_order[agent_name]][1:]
+					env_swab_distr[:, agent_names[agent_name]["ID"]] = [distributions[distr.split(", ")[0]] for distr in agents_whatif.loc["Dist", col][initial_agent_order[agent_name]][1:]]
+					env_swab_distr_firstparam[:, agent_names[agent_name]["ID"]] = [param.split(", ")[1] for param in agents_whatif.loc["Dist", col][initial_agent_order[agent_name]][1:]]
+					env_swab_distr_secondparam[:, agent_names[agent_name]["ID"]] = [param.split(", ")[2] for param in agents_whatif.loc["Dist", col][initial_agent_order[agent_name]][1:]]
 				if col == "Quarantine":
-					env_quarantine_days_distr[:, agent_names[agent_name]["ID"]] = [distributions[distr.split(", ")[0]] for distr in agents_whatif.loc["Dist.Days", col][agent_names[agent_name]["ID"]][1:]]
-					env_quarantine_days_distr_firstparam[:, agent_names[agent_name]["ID"]] = [param.split(", ")[1] for param in agents_whatif.loc["Dist.Days", col][agent_names[agent_name]["ID"]][1:]]
-					env_quarantine_days_distr_secondparam[:, agent_names[agent_name]["ID"]] = [param.split(", ")[2] for param in agents_whatif.loc["Dist.Days", col][agent_names[agent_name]["ID"]][1:]]
-					env_quarantine_swab_days_distr[:, agent_names[agent_name]["ID"]] = [distributions[distr.split(", ")[0]] for distr in agents_whatif.loc["Dist", col][agent_names[agent_name]["ID"]][1:]]
-					env_quarantine_swab_days_distr_firstparam[:, agent_names[agent_name]["ID"]] = [param.split(", ")[1] for param in agents_whatif.loc["Dist", col][agent_names[agent_name]["ID"]][1:]]
-					env_quarantine_swab_days_distr_secondparam[:, agent_names[agent_name]["ID"]] = [param.split(", ")[2] for param in agents_whatif.loc["Dist", col][agent_names[agent_name]["ID"]][1:]]
-					env_quarantine_swab_sensitivity[:, agent_names[agent_name]["ID"]] = agents_whatif.loc["Sensitivity", col][agent_names[agent_name]["ID"]][1:]
-					env_quarantine_swab_specificity[:, agent_names[agent_name]["ID"]] = agents_whatif.loc["Specificity", col][agent_names[agent_name]["ID"]][1:]
-					env_room_for_quarantine_type[:, agent_names[agent_name]["ID"]] = [types_IDs[room.split("-")[0]]["ID"] for room in agents_whatif.loc["Q.Room", col][agent_names[agent_name]["ID"]][1:]]
-					env_room_for_quarantine_area[:, agent_names[agent_name]["ID"]] = [areas[room.split("-")[1]]["ID"] for room in agents_whatif.loc["Q.Room", col][agent_names[agent_name]["ID"]][1:]]
+					risk_names = [d["name"][0] for d in disease]
+					for i, row_data in enumerate(agents_whatif.loc["Dist.Days", col]):
+						agent_name, risk_name = row_data[0].rsplit("-", 1)
+						agent_id = agent_names[agent_name]["ID"]
+						risk_index = risk_names.index(risk_name)
+
+						dist_days = row_data[1:]
+						env_quarantine_days_distr[:, agent_id, risk_index] = [distributions[distr.split(", ")[0]] for distr in dist_days]
+						env_quarantine_days_distr_firstparam[:, agent_id, risk_index] = [param.split(", ")[1] for param in dist_days]
+						env_quarantine_days_distr_secondparam[:, agent_id, risk_index] = [param.split(", ")[2] for param in dist_days]
+
+						swab_dist = agents_whatif.loc["Dist", col][i][1:]
+						env_quarantine_swab_days_distr[:, agent_id, risk_index] = [distributions[distr.split(", ")[0]] for distr in swab_dist]
+						env_quarantine_swab_days_distr_firstparam[:, agent_id, risk_index] = [param.split(", ")[1] for param in swab_dist]
+						env_quarantine_swab_days_distr_secondparam[:, agent_id, risk_index] = [param.split(", ")[2] for param in swab_dist]
+
+						env_quarantine_swab_sensitivity[:, agent_id, risk_index] = agents_whatif.loc["Sensitivity", col][i][1:]
+
+						env_quarantine_swab_specificity[:, agent_id, risk_index] = agents_whatif.loc["Specificity", col][i][1:]
+
+						q_room = agents_whatif.loc["Q.Room", col][i][1:]
+						env_room_for_quarantine_type[:, agent_id, risk_index] = [types_IDs[room.split("-")[0]]["ID"] for room in q_room]
+						env_room_for_quarantine_area[:, agent_id, risk_index] = [areas[room.split("-")[1]]["ID"] for room in q_room]
 				if col == "External screening":
-					env_external_screening_first[:, agent_names[agent_name]["ID"]] = agents_whatif.loc["First", col][agent_names[agent_name]["ID"]][1:]
-					env_external_screening_second[:, agent_names[agent_name]["ID"]] = agents_whatif.loc["Second", col][agent_names[agent_name]["ID"]][1:]
+					env_external_screening_first[:, agent_names[agent_name]["ID"]] = agents_whatif.loc["First", col][initial_agent_order[agent_name]][1:]
+					env_external_screening_second[:, agent_names[agent_name]["ID"]] = agents_whatif.loc["Second", col][initial_agent_order[agent_name]][1:]
 
 
 		counters = np.zeros(num_counters, dtype=int)
@@ -713,7 +911,7 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 		for v in vlist:
 			if len(v.resources) != 0:
 				global_resources[v.id] = v.resources.loc["MAX", 0]
-				
+
 		for v in vlist:
 			if len(v.resources) != 0:
 				for agent, ID in pedestrian_names.items():
@@ -737,7 +935,7 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 							type_area = (key.replace(" ", "")).split("-")
 							alternative_resources_type_det[ID][v.id] = MapEncoding.to_value(type_area[0].upper())
 							alternative_resources_area_det[ID][v.id] = areas[type_area[1]]["ID"]
-		
+
 		for v in vlist:
 			if len(v.waitingroom_rand) != 0:
 				for agent, ID in pedestrian_names.items():
@@ -754,7 +952,7 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 							alternative_resources_type_rand[ID][v.id] = MapEncoding.to_value(type_area[0].upper())
 							alternative_resources_area_rand[ID][v.id] = areas[type_area[1]]["ID"]
 
-		
+
 		macro_environment_dir = "macro_environment/"
 		os.system("mkdir -p " + macro_environment_dir)
 
@@ -776,79 +974,134 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 
 			for j in range(len(vlist)):
 				for i in range(len(vlist)):
-					file.write(str(int(adjmatrix[j][i])) + ("" if((i == len(vlist) - 1) and (j == len(vlist) - 1)) else ",")) 
+					file.write(str(int(adjmatrix[j][i])) + ("" if((i == len(vlist) - 1) and (j == len(vlist) - 1)) else ","))
 			file.write("</ADJMATRIX></macro_environment></states>\n")
 		autogenerated_variables_names.write("#define ADJMATRIX \"ADJMATRIX\"\n")
+
+		with open(macro_environment_dir + "SPAWNROOMS_AREAS_IDS.xml", "w") as file:
+			file.write("<states><macro_environment><SPAWNROOMS_AREAS_IDS>")
+			for i in range(num_areas):
+				for j in range(num_spawnroom + 1):
+					file.write(str(spawnroom_areas_ids[i][j]) + ("" if((i == num_areas - 1) and (j == num_spawnroom)) else ","))
+			file.write("</SPAWNROOMS_AREAS_IDS></macro_environment></states>\n")
+		autogenerated_variables_names.write("#define SPAWNROOMS_AREAS_IDS \"SPAWNROOMS_AREAS_IDS\"\n")
 
 		with open(macro_environment_dir + "ENV_FLOW.xml", "w") as file:
 			file.write("<states><macro_environment><ENV_FLOW>")
 			for k in range(total_number_of_agents_types):
-				for i in range(days_in_a_week):
-					for j in range(flow_length):
-						file.write(str(env_flow[k][i][j]) + ("" if((i == days_in_a_week - 1) and (j == flow_length - 1) and (k == total_number_of_agents_types - 1)) else ","))
+				for x in range(max_number_of_agents_subtype):
+					for i in range(days_in_a_week):
+						for j in range(flow_length):
+							file.write(str(env_flow[k][x][i][j]) + ("" if((i == days_in_a_week - 1) and (j == flow_length - 1) and (x == max_number_of_agents_subtype - 1) and (k == total_number_of_agents_types - 1)) else ","))
 			file.write("</ENV_FLOW></macro_environment></states>\n")
 		autogenerated_variables_names.write("#define ENV_FLOW \"ENV_FLOW\"\n")
 
 		with open(macro_environment_dir + "ENV_FLOW_AREA.xml", "w") as file:
 			file.write("<states><macro_environment><ENV_FLOW_AREA>")
 			for k in range(total_number_of_agents_types):
-				for i in range(days_in_a_week):
-					for j in range(flow_length):
-						file.write(str(env_flow_area[k][i][j]) + ("" if((i == days_in_a_week - 1) and (j == flow_length - 1) and (k == total_number_of_agents_types - 1)) else ","))
+				for x in range(max_number_of_agents_subtype):
+					for i in range(days_in_a_week):
+						for j in range(flow_length):
+							file.write(str(env_flow_area[k][x][i][j]) + ("" if((i == days_in_a_week - 1) and (j == flow_length - 1) and (x == max_number_of_agents_subtype - 1) and (k == total_number_of_agents_types - 1)) else ","))
 			file.write("</ENV_FLOW_AREA></macro_environment></states>\n")
 		autogenerated_variables_names.write("#define ENV_FLOW_AREA \"ENV_FLOW_AREA\"\n")
+
+		with open(macro_environment_dir + "ENV_FLOW_AGENTLINKED.xml", "w") as file:
+			file.write("<states><macro_environment><ENV_FLOW_AGENTLINKED>")
+			for k in range(total_number_of_agents_types):
+				for x in range(max_number_of_agents_subtype):
+					for i in range(days_in_a_week):
+						for j in range(flow_length):
+							file.write(str(env_flow_agentlinked[k][x][i][j]) + ("" if((i == days_in_a_week - 1) and (j == flow_length - 1) and (x == max_number_of_agents_subtype - 1) and (k == total_number_of_agents_types - 1)) else ","))
+			file.write("</ENV_FLOW_AGENTLINKED></macro_environment></states>\n")
+		autogenerated_variables_names.write("#define ENV_FLOW_AGENTLINKED \"ENV_FLOW_AGENTLINKED\"\n")
+
+		with open(macro_environment_dir + "ENV_FLOW_AGENTLINKED_TYPE.xml", "w") as file:
+			file.write("<states><macro_environment><ENV_FLOW_AGENTLINKED_TYPE>")
+			for k in range(total_number_of_agents_types):
+				for x in range(max_number_of_agents_subtype):
+					for i in range(days_in_a_week):
+						for j in range(flow_length):
+							file.write(str(env_flow_agentlinked_type[k][x][i][j]) + ("" if((i == days_in_a_week - 1) and (j == flow_length - 1) and (x == max_number_of_agents_subtype - 1) and (k == total_number_of_agents_types - 1)) else ","))
+			file.write("</ENV_FLOW_AGENTLINKED_TYPE></macro_environment></states>\n")
+		autogenerated_variables_names.write("#define ENV_FLOW_AGENTLINKED_TYPE \"ENV_FLOW_AGENTLINKED_TYPE\"\n")
+
+		with open(macro_environment_dir + "ENV_FLOW_AGENTLINKED_TIMEOUT.xml", "w") as file:
+			file.write("<states><macro_environment><ENV_FLOW_AGENTLINKED_TIMEOUT>")
+			for k in range(total_number_of_agents_types):
+				for x in range(max_number_of_agents_subtype):
+					for i in range(days_in_a_week):
+						for j in range(flow_length):
+							file.write(str(env_flow_agentlinked_timeout[k][x][i][j]) + ("" if((i == days_in_a_week - 1) and (j == flow_length - 1) and (x == max_number_of_agents_subtype - 1) and (k == total_number_of_agents_types - 1)) else ","))
+			file.write("</ENV_FLOW_AGENTLINKED_TIMEOUT></macro_environment></states>\n")
+		autogenerated_variables_names.write("#define ENV_FLOW_AGENTLINKED_TIMEOUT \"ENV_FLOW_AGENTLINKED_TIMEOUT\"\n")
+
+		with open(macro_environment_dir + "ENV_FLOW_AGENTLINKED_TIMEOUT_BEHAVE.xml", "w") as file:
+			file.write("<states><macro_environment><ENV_FLOW_AGENTLINKED_TIMEOUT_BEHAVE>")
+			for k in range(total_number_of_agents_types):
+				for x in range(max_number_of_agents_subtype):
+					for i in range(days_in_a_week):
+						for j in range(flow_length):
+							file.write(str(env_flow_agentlinked_timeout_behave[k][x][i][j]) + ("" if((i == days_in_a_week - 1) and (j == flow_length - 1) and (x == max_number_of_agents_subtype - 1) and (k == total_number_of_agents_types - 1)) else ","))
+			file.write("</ENV_FLOW_AGENTLINKED_TIMEOUT_BEHAVE></macro_environment></states>\n")
+		autogenerated_variables_names.write("#define ENV_FLOW_AGENTLINKED_TIMEOUT_BEHAVE \"ENV_FLOW_AGENTLINKED_TIMEOUT_BEHAVE\"\n")
 
 		with open(macro_environment_dir + "ENV_FLOW_DISTR.xml", "w") as file:
 			file.write("<states><macro_environment><ENV_FLOW_DISTR>")
 			for k in range(total_number_of_agents_types):
-				for i in range(days_in_a_week):
-					for j in range(flow_length):
-						file.write(str(env_flow_distr[k][i][j]) + ("" if((i == days_in_a_week - 1) and (j == flow_length - 1) and (k == total_number_of_agents_types - 1)) else ","))
+				for x in range(max_number_of_agents_subtype):
+					for i in range(days_in_a_week):
+						for j in range(flow_length):
+							file.write(str(env_flow_distr[k][x][i][j]) + ("" if((i == days_in_a_week - 1) and (j == flow_length - 1) and (x == max_number_of_agents_subtype - 1) and (k == total_number_of_agents_types - 1)) else ","))
 			file.write("</ENV_FLOW_DISTR></macro_environment></states>\n")
 		autogenerated_variables_names.write("#define ENV_FLOW_DISTR \"ENV_FLOW_DISTR\"\n")
 
 		with open(macro_environment_dir + "ENV_FLOW_DISTR_FIRSTPARAM.xml", "w") as file:
 			file.write("<states><macro_environment><ENV_FLOW_DISTR_FIRSTPARAM>")
 			for k in range(total_number_of_agents_types):
-				for i in range(days_in_a_week):
-					for j in range(flow_length):
-						file.write(str(env_flow_distr_firstparam[k][i][j]) + ("" if((i == days_in_a_week - 1) and (j == flow_length - 1) and (k == total_number_of_agents_types - 1)) else ","))
+				for x in range(max_number_of_agents_subtype):
+					for i in range(days_in_a_week):
+						for j in range(flow_length):
+							file.write(str(env_flow_distr_firstparam[k][x][i][j]) + ("" if((i == days_in_a_week - 1) and (j == flow_length - 1) and (x == max_number_of_agents_subtype - 1) and (k == total_number_of_agents_types - 1)) else ","))
 			file.write("</ENV_FLOW_DISTR_FIRSTPARAM></macro_environment></states>\n")
 		autogenerated_variables_names.write("#define ENV_FLOW_DISTR_FIRSTPARAM \"ENV_FLOW_DISTR_FIRSTPARAM\"\n")
 
 		with open(macro_environment_dir + "ENV_FLOW_DISTR_SECONDPARAM.xml", "w") as file:
 			file.write("<states><macro_environment><ENV_FLOW_DISTR_SECONDPARAM>")
 			for k in range(total_number_of_agents_types):
-				for i in range(days_in_a_week):
-					for j in range(flow_length):
-						file.write(str(env_flow_distr_secondparam[k][i][j]) + ("" if((i == days_in_a_week - 1) and (j == flow_length - 1) and (k == total_number_of_agents_types - 1)) else ","))
+				for x in range(max_number_of_agents_subtype):
+					for i in range(days_in_a_week):
+						for j in range(flow_length):
+							file.write(str(env_flow_distr_secondparam[k][x][i][j]) + ("" if((i == days_in_a_week - 1) and (j == flow_length - 1) and (x == max_number_of_agents_subtype - 1) and (k == total_number_of_agents_types - 1)) else ","))
 			file.write("</ENV_FLOW_DISTR_SECONDPARAM></macro_environment></states>\n")
 		autogenerated_variables_names.write("#define ENV_FLOW_DISTR_SECONDPARAM \"ENV_FLOW_DISTR_SECONDPARAM\"\n")
 
 		with open(macro_environment_dir + "ENV_ACTIVITY_TYPE.xml", "w") as file:
 			file.write("<states><macro_environment><ENV_ACTIVITY_TYPE>")
 			for k in range(total_number_of_agents_types):
-				for i in range(days_in_a_week):
-					for j in range(flow_length):
-						file.write(str(env_activity_type[k][i][j]) + ("" if((i == days_in_a_week - 1) and (j == flow_length - 1) and (k == total_number_of_agents_types - 1)) else ","))
+				for x in range(max_number_of_agents_subtype):
+					for i in range(days_in_a_week):
+						for j in range(flow_length):
+							file.write(str(env_activity_type[k][x][i][j]) + ("" if((i == days_in_a_week - 1) and (j == flow_length - 1) and (x == max_number_of_agents_subtype - 1) and (k == total_number_of_agents_types - 1)) else ","))
 			file.write("</ENV_ACTIVITY_TYPE></macro_environment></states>\n")
 		autogenerated_variables_names.write("#define ENV_ACTIVITY_TYPE \"ENV_ACTIVITY_TYPE\"\n")
 
 		with open(macro_environment_dir + "ENV_HOURS_SCHEDULE.xml", "w") as file:
 			file.write("<states><macro_environment><ENV_HOURS_SCHEDULE>")
 			for k in range(total_number_of_agents_types):
-				for i in range(days_in_a_week):
-					for j in range(hours_schedule_length):
-						file.write(str(env_hours_schedule[k][i][j]) + ("" if((i == days_in_a_week - 1) and (j == hours_schedule_length - 1) and (k == total_number_of_agents_types - 1)) else ","))
+				for x in range(max_number_of_agents_subtype):
+					for i in range(days_in_a_week):
+						for j in range(hours_schedule_length):
+							file.write(str(env_hours_schedule[k][x][i][j]) + ("" if((i == days_in_a_week - 1) and (j == hours_schedule_length - 1) and (x == max_number_of_agents_subtype - 1) and (k == total_number_of_agents_types - 1)) else ","))
 			file.write("</ENV_HOURS_SCHEDULE></macro_environment></states>\n")
 		autogenerated_variables_names.write("#define ENV_HOURS_SCHEDULE \"ENV_HOURS_SCHEDULE\"\n")
 
 		with open(macro_environment_dir + "ENV_BIRTH_RATE_DISTR.xml", "w") as file:
 			file.write("<states><macro_environment><ENV_BIRTH_RATE_DISTR>")
 			for k in range(total_number_of_agents_types):
-				for i in range(days_in_a_week):
-					for j in range(hours_schedule_length):
-						file.write(str(env_birth_rates_distr[k][i][j]) + ("" if((i == days_in_a_week - 1) and (j == hours_schedule_length - 1) and (k == total_number_of_agents_types - 1)) else ","))
+					for i in range(days_in_a_week):
+						for j in range(hours_schedule_length):
+							file.write(str(env_birth_rates_distr[k][i][j]) + ("" if((i == days_in_a_week - 1) and (j == hours_schedule_length - 1) and (k == total_number_of_agents_types - 1)) else ","))
 			file.write("</ENV_BIRTH_RATE_DISTR></macro_environment></states>\n")
 		autogenerated_variables_names.write("#define ENV_BIRTH_RATE_DISTR \"ENV_BIRTH_RATE_DISTR\"\n")
 
@@ -918,6 +1171,38 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 			file.write("</ENV_EVENTS_ENDTIME></macro_environment></states>\n")
 		autogenerated_variables_names.write("#define ENV_EVENTS_ENDTIME \"ENV_EVENTS_ENDTIME\"\n")
 
+		with open(macro_environment_dir + "ENV_EVENTS_AGENTLINKED.xml", "w") as file:
+			file.write("<states><macro_environment><ENV_EVENTS_AGENTLINKED>")
+			for k in range(total_number_of_agents_types):
+				for j in range(event_length):
+					file.write(str(env_events_agentlinked[k][j]) + ("" if((j == event_length - 1) and (k == total_number_of_agents_types - 1)) else ","))
+			file.write("</ENV_EVENTS_AGENTLINKED></macro_environment></states>\n")
+		autogenerated_variables_names.write("#define ENV_EVENTS_AGENTLINKED \"ENV_EVENTS_AGENTLINKED\"\n")
+
+		with open(macro_environment_dir + "ENV_EVENTS_AGENTLINKED_TYPE.xml", "w") as file:
+			file.write("<states><macro_environment><ENV_EVENTS_AGENTLINKED_TYPE>")
+			for k in range(total_number_of_agents_types):
+				for j in range(event_length):
+					file.write(str(env_events_agentlinked_type[k][j]) + ("" if((j == event_length - 1) and (k == total_number_of_agents_types - 1)) else ","))
+			file.write("</ENV_EVENTS_AGENTLINKED_TYPE></macro_environment></states>\n")
+		autogenerated_variables_names.write("#define ENV_EVENTS_AGENTLINKED_TYPE \"ENV_EVENTS_AGENTLINKED_TYPE\"\n")
+
+		with open(macro_environment_dir + "ENV_EVENTS_AGENTLINKED_TIMEOUT.xml", "w") as file:
+			file.write("<states><macro_environment><ENV_EVENTS_AGENTLINKED_TIMEOUT>")
+			for k in range(total_number_of_agents_types):
+				for j in range(event_length):
+					file.write(str(env_events_agentlinked_timeout[k][j]) + ("" if((j == event_length - 1) and (k == total_number_of_agents_types - 1)) else ","))
+			file.write("</ENV_EVENTS_AGENTLINKED_TIMEOUT></macro_environment></states>\n")
+		autogenerated_variables_names.write("#define ENV_EVENTS_AGENTLINKED_TIMEOUT \"ENV_EVENTS_AGENTLINKED_TIMEOUT\"\n")
+
+		with open(macro_environment_dir + "ENV_EVENTS_AGENTLINKED_TIMEOUT_BEHAVE.xml", "w") as file:
+			file.write("<states><macro_environment><ENV_EVENTS_AGENTLINKED_TIMEOUT_BEHAVE>")
+			for k in range(total_number_of_agents_types):
+				for j in range(event_length):
+					file.write(str(env_events_agentlinked_timeout_behave[k][j]) + ("" if((j == event_length - 1) and (k == total_number_of_agents_types - 1)) else ","))
+			file.write("</ENV_EVENTS_AGENTLINKED_TIMEOUT_BEHAVE></macro_environment></states>\n")
+		autogenerated_variables_names.write("#define ENV_EVENTS_AGENTLINKED_TIMEOUT_BEHAVE \"ENV_EVENTS_AGENTLINKED_TIMEOUT_BEHAVE\"\n")
+
 		with open(macro_environment_dir + "ENV_EVENTS_DISTR.xml", "w") as file:
 			file.write("<states><macro_environment><ENV_EVENTS_DISTR>")
 			for k in range(total_number_of_agents_types):
@@ -950,6 +1235,24 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 						file.write(str(env_ventilation[i][k][j]) + ("" if((j == num_rooms_types - 1) and (k == num_areas - 1) and (i == days - 1)) else ","))
 			file.write("</ENV_VENTILATION></macro_environment></states>\n")
 		autogenerated_variables_names.write("#define ENV_VENTILATION \"ENV_VENTILATION\"\n")
+
+		with open(macro_environment_dir + "ENV_STERILISATION.xml", "w") as file:
+			file.write("<states><macro_environment><ENV_STERILISATION>")
+			for i in range(days):
+				for k in range(num_areas):
+					for j in range(num_rooms_types):
+						file.write(str(env_sterilisation[i][k][j]) + ("" if((j == num_rooms_types - 1) and (k == num_areas - 1) and (i == days - 1)) else ","))
+			file.write("</ENV_STERILISATION></macro_environment></states>\n")
+		autogenerated_variables_names.write("#define ENV_STERILISATION \"ENV_STERILISATION\"\n")
+
+		with open(macro_environment_dir + "ENV_AIR.xml", "w") as file:
+			file.write("<states><macro_environment><ENV_AIR>")
+			for i in range(days):
+				for k in range(num_areas):
+					for j in range(num_rooms_types):
+						file.write(str(env_air[i][k][j]) + ("" if((j == num_rooms_types - 1) and (k == num_areas - 1) and (i == days - 1)) else ","))
+			file.write("</ENV_AIR></macro_environment></states>\n")
+		autogenerated_variables_names.write("#define ENV_AIR \"ENV_AIR\"\n")
 
 		with open(macro_environment_dir + "ENV_MASK_TYPE.xml", "w") as file:
 			file.write("<states><macro_environment><ENV_MASK_TYPE>")
@@ -1022,7 +1325,7 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 					file.write(str(env_swab_specificity[k][j]) + ("" if((j == total_number_of_agents_types) and (k == days - 1)) else ","))
 			file.write("</ENV_SWAB_SPECIFICITY></macro_environment></states>\n")
 		autogenerated_variables_names.write("#define ENV_SWAB_SPECIFICITY \"ENV_SWAB_SPECIFICITY\"\n")
-		
+
 		with open(macro_environment_dir + "ENV_SWAB_DISTR.xml", "w") as file:
 			file.write("<states><macro_environment><ENV_SWAB_DISTR>")
 			for k in range(days):
@@ -1051,7 +1354,8 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 			file.write("<states><macro_environment><ENV_QUARANTINE_DAYS_DISTR>")
 			for k in range(days):
 				for j in range(total_number_of_agents_types+1):
-					file.write(str(env_quarantine_days_distr[k][j]) + ("" if((j == total_number_of_agents_types) and (k == days - 1)) else ","))
+					for r in range (num_risk_classes):
+						file.write(str(env_quarantine_days_distr[k][j][r]) + ("" if((j == total_number_of_agents_types) and (k == days - 1) and (r == num_risk_classes - 1)) else ","))
 			file.write("</ENV_QUARANTINE_DAYS_DISTR></macro_environment></states>\n")
 		autogenerated_variables_names.write("#define ENV_QUARANTINE_DAYS_DISTR \"ENV_QUARANTINE_DAYS_DISTR\"\n")
 
@@ -1059,7 +1363,8 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 			file.write("<states><macro_environment><ENV_QUARANTINE_DAYS_DISTR_FIRSTPARAM>")
 			for k in range(days):
 				for j in range(total_number_of_agents_types+1):
-					file.write(str(env_quarantine_days_distr_firstparam[k][j]) + ("" if((j == total_number_of_agents_types) and (k == days - 1)) else ","))
+					for r in range (num_risk_classes):
+						file.write(str(env_quarantine_days_distr_firstparam[k][j][r]) + ("" if((j == total_number_of_agents_types) and (k == days - 1) and (r == num_risk_classes - 1)) else ","))
 			file.write("</ENV_QUARANTINE_DAYS_DISTR_FIRSTPARAM></macro_environment></states>\n")
 		autogenerated_variables_names.write("#define ENV_QUARANTINE_DAYS_DISTR_FIRSTPARAM \"ENV_QUARANTINE_DAYS_DISTR_FIRSTPARAM\"\n")
 
@@ -1067,7 +1372,8 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 			file.write("<states><macro_environment><ENV_QUARANTINE_DAYS_DISTR_SECONDPARAM>")
 			for k in range(days):
 				for j in range(total_number_of_agents_types+1):
-					file.write(str(env_quarantine_days_distr_secondparam[k][j]) + ("" if((j == total_number_of_agents_types) and (k == days - 1)) else ","))
+					for r in range(num_risk_classes):
+						file.write(str(env_quarantine_days_distr_secondparam[k][j][r]) + ("" if((j == total_number_of_agents_types) and (k == days - 1) and (r == num_risk_classes - 1)) else ","))
 			file.write("</ENV_QUARANTINE_DAYS_DISTR_SECONDPARAM></macro_environment></states>\n")
 		autogenerated_variables_names.write("#define ENV_QUARANTINE_DAYS_DISTR_SECONDPARAM \"ENV_QUARANTINE_DAYS_DISTR_SECONDPARAM\"\n")
 
@@ -1075,7 +1381,8 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 			file.write("<states><macro_environment><ENV_QUARANTINE_SWAB_SENSITIVITY>")
 			for k in range(days):
 				for j in range(total_number_of_agents_types+1):
-					file.write(str(env_quarantine_swab_sensitivity[k][j]) + ("" if((j == total_number_of_agents_types) and (k == days - 1)) else ","))
+					for r in range(num_risk_classes):
+						file.write(str(env_quarantine_swab_sensitivity[k][j][r]) + ("" if((j == total_number_of_agents_types) and (k == days - 1) and (r == num_risk_classes - 1)) else ","))
 			file.write("</ENV_QUARANTINE_SWAB_SENSITIVITY></macro_environment></states>\n")
 		autogenerated_variables_names.write("#define ENV_QUARANTINE_SWAB_SENSITIVITY \"ENV_QUARANTINE_SWAB_SENSITIVITY\"\n")
 
@@ -1083,7 +1390,8 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 			file.write("<states><macro_environment><ENV_QUARANTINE_SWAB_SPECIFICITY>")
 			for k in range(days):
 				for j in range(total_number_of_agents_types+1):
-					file.write(str(env_quarantine_swab_specificity[k][j]) + ("" if((j == total_number_of_agents_types) and (k == days - 1)) else ","))
+					for r in range(num_risk_classes):
+						file.write(str(env_quarantine_swab_specificity[k][j][r]) + ("" if((j == total_number_of_agents_types) and (k == days - 1) and (r == num_risk_classes - 1)) else ","))
 			file.write("</ENV_QUARANTINE_SWAB_SPECIFICITY></macro_environment></states>\n")
 		autogenerated_variables_names.write("#define ENV_QUARANTINE_SWAB_SPECIFICITY \"ENV_QUARANTINE_SWAB_SPECIFICITY\"\n")
 
@@ -1091,7 +1399,8 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 			file.write("<states><macro_environment><ENV_QUARANTINE_SWAB_DAYS_DISTR>")
 			for k in range(days):
 				for j in range(total_number_of_agents_types+1):
-					file.write(str(env_quarantine_swab_days_distr[k][j]) + ("" if((j == total_number_of_agents_types) and (k == days - 1)) else ","))
+					for r in range(num_risk_classes):
+						file.write(str(env_quarantine_swab_days_distr[k][j][r]) + ("" if((j == total_number_of_agents_types) and (k == days - 1) and (r == num_risk_classes - 1)) else ","))
 			file.write("</ENV_QUARANTINE_SWAB_DAYS_DISTR></macro_environment></states>\n")
 		autogenerated_variables_names.write("#define ENV_QUARANTINE_SWAB_DAYS_DISTR \"ENV_QUARANTINE_SWAB_DAYS_DISTR\"\n")
 
@@ -1099,7 +1408,8 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 			file.write("<states><macro_environment><ENV_QUARANTINE_SWAB_DAYS_DISTR_FIRSTPARAM>")
 			for k in range(days):
 				for j in range(total_number_of_agents_types+1):
-					file.write(str(env_quarantine_swab_days_distr_firstparam[k][j]) + ("" if((j == total_number_of_agents_types) and (k == days - 1)) else ","))
+					for r in range(num_risk_classes):
+						file.write(str(env_quarantine_swab_days_distr_firstparam[k][j][r]) + ("" if((j == total_number_of_agents_types) and (k == days - 1) and (r == num_risk_classes - 1)) else ","))
 			file.write("</ENV_QUARANTINE_SWAB_DAYS_DISTR_FIRSTPARAM></macro_environment></states>\n")
 		autogenerated_variables_names.write("#define ENV_QUARANTINE_SWAB_DAYS_DISTR_FIRSTPARAM \"ENV_QUARANTINE_SWAB_DAYS_DISTR_FIRSTPARAM\"\n")
 
@@ -1107,7 +1417,8 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 			file.write("<states><macro_environment><ENV_QUARANTINE_SWAB_DAYS_DISTR_SECONDPARAM>")
 			for k in range(days):
 				for j in range(total_number_of_agents_types+1):
-					file.write(str(env_quarantine_swab_days_distr_secondparam[k][j]) + ("" if((j == total_number_of_agents_types) and (k == days - 1)) else ","))
+					for r in range(num_risk_classes):
+						file.write(str(env_quarantine_swab_days_distr_secondparam[k][j][r]) + ("" if((j == total_number_of_agents_types) and (k == days - 1) and (r == num_risk_classes - 1)) else ","))
 			file.write("</ENV_QUARANTINE_SWAB_DAYS_DISTR_SECONDPARAM></macro_environment></states>\n")
 		autogenerated_variables_names.write("#define ENV_QUARANTINE_SWAB_DAYS_DISTR_SECONDPARAM \"ENV_QUARANTINE_SWAB_DAYS_DISTR_SECONDPARAM\"\n")
 
@@ -1115,7 +1426,8 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 			file.write("<states><macro_environment><ENV_ROOM_FOR_QUARANTINE_TYPE>")
 			for k in range(days):
 				for j in range(total_number_of_agents_types+1):
-					file.write(str(env_room_for_quarantine_type[k][j]) + ("" if((j == total_number_of_agents_types) and (k == days - 1)) else ","))
+					for r in range(num_risk_classes):
+						file.write(str(env_room_for_quarantine_type[k][j][r]) + ("" if((j == total_number_of_agents_types) and (k == days - 1) and (r == num_risk_classes - 1)) else ","))
 			file.write("</ENV_ROOM_FOR_QUARANTINE_TYPE></macro_environment></states>\n")
 		autogenerated_variables_names.write("#define ENV_ROOM_FOR_QUARANTINE_TYPE \"ENV_ROOM_FOR_QUARANTINE_TYPE\"\n")
 
@@ -1123,7 +1435,8 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 			file.write("<states><macro_environment><ENV_ROOM_FOR_QUARANTINE_AREA>")
 			for k in range(days):
 				for j in range(total_number_of_agents_types+1):
-					file.write(str(env_room_for_quarantine_area[k][j]) + ("" if((j == total_number_of_agents_types) and (k == days - 1)) else ","))
+					for r in range(num_risk_classes):
+						file.write(str(env_room_for_quarantine_area[k][j][r]) + ("" if((j == total_number_of_agents_types) and (k == days - 1) and (r == num_risk_classes - 1)) else ","))
 			file.write("</ENV_ROOM_FOR_QUARANTINE_AREA></macro_environment></states>\n")
 		autogenerated_variables_names.write("#define ENV_ROOM_FOR_QUARANTINE_AREA \"ENV_ROOM_FOR_QUARANTINE_AREA\"\n")
 
@@ -1162,7 +1475,7 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 		with open(macro_environment_dir + "GLOBAL_RESOURCES.xml", "w") as file:
 			file.write("<states><macro_environment><GLOBAL_RESOURCES>" + ','.join(map(str, global_resources)) + "</GLOBAL_RESOURCES></macro_environment></states>\n")
 		autogenerated_variables_names.write("#define GLOBAL_RESOURCES \"GLOBAL_RESOURCES\"\n\n")
-		
+
 		with open(macro_environment_dir + "GLOBAL_RESOURCES_COUNTER.xml", "w") as file:
 			file.write("<states><macro_environment><GLOBAL_RESOURCES_COUNTER>" + ','.join(map(str, global_resources_counter)) + "</GLOBAL_RESOURCES_COUNTER></macro_environment></states>\n")
 		autogenerated_variables_names.write("#define GLOBAL_RESOURCES_COUNTER \"GLOBAL_RESOURCES_COUNTER\"\n\n")
@@ -1217,6 +1530,9 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 		autogenerated_variables_names.write("#define ALTERNATIVE_RESOURCES_AREA_RAND \"ALTERNATIVE_RESOURCES_AREA_RAND\"\n")
 
 
+		autogenerated_variables_names.write("#define SUPPORT_REQUESTS \"SUPPORT_REQUESTS\"\n")
+
+
 		with open(macro_environment_dir + "COUNTERS.xml", "w") as file:
 			file.write("<states><macro_environment><COUNTERS>" + ','.join(map(str, counters)) + "</COUNTERS></macro_environment></states>\n")
 		autogenerated_variables_names.write("#define COUNTERS \"COUNTERS\"\n")
@@ -1237,26 +1553,22 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 			file.write("<states><macro_environment><CUDA_RNG_OFFSETS_ROOM>" + ','.join(map(str, cuda_rng_offsets_room)) + "</CUDA_RNG_OFFSETS_ROOM></macro_environment></states>\n")
 		autogenerated_variables_names.write("#define CUDA_RNG_OFFSETS_ROOM \"CUDA_RNG_OFFSETS_ROOM\"\n")
 
-		contamination_risk = disease["beta_contact"][0]
+		virus_parameters = WHOLEmodel["virus_parameters"][0]
 		contamination_risk_decreased_with_masks = 0.47
-		ngen_base = 0.589
-		vl = 9
-		virus_variant_factor = float(WHOLEmodel["virus_variant"][0])
-		decay_rate = 0.636 / 3600
-		gravitational_settling_rate = 0.39 / 3600
-		sterilisation = 0 / 3600
+		ngen_base = float(virus_parameters["ngen_base"])
+		vl = float(virus_parameters["vl"])
+		virus_variant_factor = float(virus_parameters["virus_variant"])
+		decay_rate = float(virus_parameters["decay_rate"]) / 3600
+		gravitational_settling_rate = float(virus_parameters["gravitational_settling_rate"]) / 3600
 		exhalation_efficacy_no_surgical_ffp2_masks = [0, 0.59, 0.9]
 		inhalation_efficacy_no_surgical_ffp2_masks = [0, 0.59, 0.9]
-		inhalation_rate_pure = 0.521
-		risk_const = disease["beta_aerosol"][0]
+		inhalation_rate_pure = float(virus_parameters["inhalation_rate_pure"])
 
-		virus_severity = float(WHOLEmodel["virus_severity"][0])
-		
 		nrun = int(WHOLEmodel["starting"][0]["nrun"])
 		if ensemble == "ON":
 			configuration_file.write("{\n")
 			configuration_file.write("\t\"RunPlanVector\": [\n")
-			for run in range(nrun):	
+			for run in range(nrun):
 				os.system("mkdir -p ../results/" + dirname_experiment + "/seed" + str(random_seed + run))
 
 				configuration_file.write("\t\t{\n")
@@ -1276,28 +1588,32 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 				configuration_file.write("\t\t\t\t\"NODE_LENGTH\": [" + ','.join(map(str, node_length)) + "],\n")
 				configuration_file.write("\t\t\t\t\"NODE_WIDTH\": [" + ','.join(map(str, node_width)) + "],\n")
 				configuration_file.write("\t\t\t\t\"EXTERN_RANGES\": [" + ','.join(map(str, starting_x_range)) + "," + ','.join(map(str, starting_z_range)) + "],\n")
-				configuration_file.write("\t\t\t\t\"EXTERN_NODE\": " + str(extern_node) + ",\n")
+				configuration_file.write("\t\t\t\t\"ENTRANCE_Y_COORDS\": [" + ','.join(map(str, entrance_y_coords)) + "],\n")
 				configuration_file.write("\t\t\t\t\"NEXT_CONTACTS_ID\": " + str(agents_count) + ",\n")
 				configuration_file.write("\t\t\t\t\"DAY\": 1,\n")
 				configuration_file.write("\t\t\t\t\"WEEK_DAY\": " + str(days_of_a_week[init_week_day]) + ",\n")
-				configuration_file.write("\t\t\t\t\"MEAN_INCUBATION_DAYS\": [" + str(mean_incubation_days_dist) + "," + str(mean_incubation_days_time[0]) + "," + str(mean_incubation_days_time[1]) + "],\n")
-				configuration_file.write("\t\t\t\t\"MEAN_INFECTION_DAYS\": [" + str(mean_infection_days_dist) + "," + str(mean_infection_days_time[0]) + "," + str(mean_infection_days_time[1]) + "],\n")
-				configuration_file.write("\t\t\t\t\"MEAN_END_OF_IMMUNIZATION_DAYS\": [" + str(mean_end_of_immunization_days_dist) + "," + str(mean_end_of_immunization_days_time[0]) + "," + str(mean_end_of_immunization_days_time[1]) + "],\n")
-				configuration_file.write("\t\t\t\t\"MEAN_FATALITY_DAYS\": [" + str(mean_fatality_days_dist) + "," + str(mean_fatality_days_time[0]) + "," + str(mean_fatality_days_time[1]) + "],\n")
+				configuration_file.write("\t\t\t\t\"PROPORTIONS\": [" + ','.join(map(str, proportions)) + "],\n")
+				configuration_file.write("\t\t\t\t\"MEAN_INCUBATION_DAYS_DISTR\": [" + ','.join(map(str, mean_incubation_days_dist)) + "],\n")
+				configuration_file.write("\t\t\t\t\"MEAN_INCUBATION_DAYS\": [" + ','.join(map(str, mean_incubation_days_time)) + "],\n")
+				configuration_file.write("\t\t\t\t\"MEAN_INFECTION_DAYS_DISTR\": [" + ','.join(map(str, mean_infection_days_dist)) + "],\n")
+				configuration_file.write("\t\t\t\t\"MEAN_INFECTION_DAYS\": [" + ','.join(map(str, mean_infection_days_time)) + "],\n")
+				configuration_file.write("\t\t\t\t\"MEAN_END_OF_IMMUNIZATION_DAYS_DISTR\": [" + ','.join(map(str, mean_end_of_immunization_days_dist)) + "],\n")
+				configuration_file.write("\t\t\t\t\"MEAN_END_OF_IMMUNIZATION_DAYS\": [" + ','.join(map(str, mean_end_of_immunization_days_time)) + "],\n")
+				configuration_file.write("\t\t\t\t\"MEAN_FATALITY_DAYS_DISTR\": [" + ','.join(map(str, mean_fatality_days_dist)) + "],\n")
+				configuration_file.write("\t\t\t\t\"MEAN_FATALITY_DAYS\": [" + ','.join(map(str, mean_fatality_days_time)) + "],\n")
 				configuration_file.write("\t\t\t\t\"EXHALATION_MASK_EFFICACY\": [" + ','.join(map(str, exhalation_efficacy_no_surgical_ffp2_masks)) + "],\n")
 				configuration_file.write("\t\t\t\t\"INHALATION_MASK_EFFICACY\": [" + ','.join(map(str, inhalation_efficacy_no_surgical_ffp2_masks)) + "],\n")
-				configuration_file.write("\t\t\t\t\"CONTAMINATION_RISK\": " + str(contamination_risk) + ",\n")
+				configuration_file.write("\t\t\t\t\"CONTAMINATION_RISK\": [" + ','.join(map(str, contamination_risk)) + "],\n")
 				configuration_file.write("\t\t\t\t\"CONTAMINATION_RISK_DECREASED_WITH_MASK\": " + str(contamination_risk_decreased_with_masks) + ",\n")
 				configuration_file.write("\t\t\t\t\"NGEN_BASE\": " + str(ngen_base) + ",\n")
 				configuration_file.write("\t\t\t\t\"VL\": " + str(vl) + ",\n")
 				configuration_file.write("\t\t\t\t\"VIRUS_VARIANT_FACTOR\": " + str(virus_variant_factor) + ",\n")
 				configuration_file.write("\t\t\t\t\"DECAY_RATE\": " + str(decay_rate) + ",\n")
 				configuration_file.write("\t\t\t\t\"GRAVITATIONAL_SETTLING_RATE\": " + str(gravitational_settling_rate) + ",\n")
-				configuration_file.write("\t\t\t\t\"STERILISATION\": " + str(sterilisation) + ",\n")
 				configuration_file.write("\t\t\t\t\"INHALATION_RATE_PURE\": " + str(inhalation_rate_pure) + ",\n")
-				configuration_file.write("\t\t\t\t\"RISK_CONST\": " + str(risk_const) + ",\n")
+				configuration_file.write("\t\t\t\t\"RISK_CONST\": [" + ','.join(map(str, risk_const)) + "],\n")
 				configuration_file.write("\t\t\t\t\"PERC_INF\": [" + ','.join(map(str, perc_inf_df.loc[:, "percentage_infected"])) + "],\n")
-				configuration_file.write("\t\t\t\t\"VIRUS_SEVERITY\": " + str(virus_severity) + ",\n")
+				configuration_file.write("\t\t\t\t\"VIRUS_SEVERITY\": [" + ','.join(map(str, virus_severity)) + "],\n")
 				configuration_file.write("\t\t\t\t\"RUN_IDX\": " + str(run) + "\n")
 				configuration_file.write("\t\t\t}\n")
 				configuration_file.write("\t\t}" + ("\n" if run == nrun - 1 else ",\n"))
@@ -1329,28 +1645,32 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 			configuration_file.write("\t\t<NODE_LENGTH>" + ','.join(map(str, node_length)) + "</NODE_LENGTH>\n")
 			configuration_file.write("\t\t<NODE_WIDTH>" + ','.join(map(str, node_width)) + "</NODE_WIDTH>\n")
 			configuration_file.write("\t\t<EXTERN_RANGES>" + ','.join(map(str, starting_x_range)) + "," + ','.join(map(str, starting_z_range)) + "</EXTERN_RANGES>\n")
-			configuration_file.write("\t\t<EXTERN_NODE>" + str(extern_node) + "</EXTERN_NODE>\n")
+			configuration_file.write("\t\t<ENTRANCE_Y_COORDS>" + ','.join(map(str, entrance_y_coords)) + "</ENTRANCE_Y_COORDS>\n")
 			configuration_file.write("\t\t<NEXT_CONTACTS_ID>" + str(agents_count) + "</NEXT_CONTACTS_ID>\n")
 			configuration_file.write("\t\t<DAY>1</DAY>\n")
 			configuration_file.write("\t\t<WEEK_DAY>" + str(days_of_a_week[init_week_day]) + "</WEEK_DAY>\n")
-			configuration_file.write("\t\t<MEAN_INCUBATION_DAYS>" + str(mean_incubation_days_dist) + "," + str(mean_incubation_days_time[0]) + "," + str(mean_incubation_days_time[1]) + "</MEAN_INCUBATION_DAYS>\n")
-			configuration_file.write("\t\t<MEAN_INFECTION_DAYS>" + str(mean_infection_days_dist) + "," + str(mean_infection_days_time[0]) + "," + str(mean_infection_days_time[1]) + "</MEAN_INFECTION_DAYS>\n")
-			configuration_file.write("\t\t<MEAN_END_OF_IMMUNIZATION_DAYS>" + str(mean_end_of_immunization_days_dist) + "," + str(mean_end_of_immunization_days_time[0]) + "," + str(mean_end_of_immunization_days_time[1]) + "</MEAN_END_OF_IMMUNIZATION_DAYS>\n")
-			configuration_file.write("\t\t<MEAN_FATALITY_DAYS>" + str(mean_fatality_days_dist) + "," + str(mean_fatality_days_time[0]) + "," + str(mean_fatality_days_time[1]) + "</MEAN_FATALITY_DAYS>\n")
+			configuration_file.write("\t\t<PROPORTIONS>" + ','.join(map(str, proportions)) + "</PROPORTIONS>\n")
+			configuration_file.write("\t\t<MEAN_INCUBATION_DAYS_DISTR>" + ','.join(map(str, mean_incubation_days_dist)) + "</MEAN_INCUBATION_DAYS_DISTR>\n")
+			configuration_file.write("\t\t<MEAN_INCUBATION_DAYS>" + ','.join(map(str, mean_incubation_days_time)) + "</MEAN_INCUBATION_DAYS>\n")
+			configuration_file.write("\t\t<MEAN_INFECTION_DAYS_DISTR>" + ','.join(map(str, mean_infection_days_dist)) + "</MEAN_INFECTION_DAYS_DISTR>\n")
+			configuration_file.write("\t\t<MEAN_INFECTION_DAYS>" + ','.join(map(str, mean_infection_days_time)) + "</MEAN_INFECTION_DAYS>\n")
+			configuration_file.write("\t\t<MEAN_END_OF_IMMUNIZATION_DAYS_DISTR>" + ','.join(map(str, mean_end_of_immunization_days_dist)) + "</MEAN_END_OF_IMMUNIZATION_DAYS_DISTR>\n")
+			configuration_file.write("\t\t<MEAN_END_OF_IMMUNIZATION_DAYS>" + ','.join(map(str, mean_end_of_immunization_days_time)) + "</MEAN_END_OF_IMMUNIZATION_DAYS>\n")
+			configuration_file.write("\t\t<MEAN_FATALITY_DAYS_DISTR>" + ','.join(map(str, mean_fatality_days_dist)) + "</MEAN_FATALITY_DAYS_DISTR>\n")
+			configuration_file.write("\t\t<MEAN_FATALITY_DAYS>" + ','.join(map(str, mean_fatality_days_time)) + "</MEAN_FATALITY_DAYS>\n")
 			configuration_file.write("\t\t<EXHALATION_MASK_EFFICACY>" + ','.join(map(str, exhalation_efficacy_no_surgical_ffp2_masks)) + "</EXHALATION_MASK_EFFICACY>\n")
 			configuration_file.write("\t\t<INHALATION_MASK_EFFICACY>" + ','.join(map(str, inhalation_efficacy_no_surgical_ffp2_masks)) + "</INHALATION_MASK_EFFICACY>\n")
-			configuration_file.write("\t\t<CONTAMINATION_RISK>" + str(contamination_risk) + "</CONTAMINATION_RISK>\n")
+			configuration_file.write("\t\t<CONTAMINATION_RISK>" + ','.join(map(str, contamination_risk)) + "</CONTAMINATION_RISK>\n")
 			configuration_file.write("\t\t<CONTAMINATION_RISK_DECREASED_WITH_MASK>" + str(contamination_risk_decreased_with_masks) + "</CONTAMINATION_RISK_DECREASED_WITH_MASK>\n")
 			configuration_file.write("\t\t<NGEN_BASE>" + str(ngen_base) + "</NGEN_BASE>\n")
 			configuration_file.write("\t\t<VL>" + str(vl) + "</VL>\n")
 			configuration_file.write("\t\t<VIRUS_VARIANT_FACTOR>" + str(virus_variant_factor) + "</VIRUS_VARIANT_FACTOR>\n")
 			configuration_file.write("\t\t<DECAY_RATE>" + str(decay_rate) + "</DECAY_RATE>\n")
 			configuration_file.write("\t\t<GRAVITATIONAL_SETTLING_RATE>" + str(gravitational_settling_rate) + "</GRAVITATIONAL_SETTLING_RATE>\n")
-			configuration_file.write("\t\t<STERILISATION>" + str(sterilisation) + "</STERILISATION>\n")
 			configuration_file.write("\t\t<INHALATION_RATE_PURE>" + str(inhalation_rate_pure) + "</INHALATION_RATE_PURE>\n")
-			configuration_file.write("\t\t<RISK_CONST>" + str(risk_const) + "</RISK_CONST>\n")
+			configuration_file.write("\t\t<RISK_CONST>" + ','.join(map(str, risk_const)) + "</RISK_CONST>\n")
 			configuration_file.write("\t\t<PERC_INF>" + ','.join(map(str, perc_inf_df.loc[:, "percentage_infected"])) + "</PERC_INF>\n")
-			configuration_file.write("\t\t<VIRUS_SEVERITY>" + str(virus_severity) + "</VIRUS_SEVERITY>\n")
+			configuration_file.write("\t\t<VIRUS_SEVERITY>" + ','.join(map(str, virus_severity)) + "</VIRUS_SEVERITY>\n")
 			configuration_file.write("\t\t<RUN_IDX>0</RUN_IDX>\n")
 			configuration_file.write("\t</environment>\n")
 
@@ -1367,13 +1687,18 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 		autogenerated_variables_names.write("#define NODE_LENGTH \"NODE_LENGTH\"\n")
 		autogenerated_variables_names.write("#define NODE_WIDTH \"NODE_WIDTH\"\n")
 		autogenerated_variables_names.write("#define EXTERN_RANGES \"EXTERN_RANGES\"\n")
-		autogenerated_variables_names.write("#define EXTERN_NODE \"EXTERN_NODE\"\n")
+		autogenerated_variables_names.write("#define ENTRANCE_Y_COORDS \"ENTRANCE_Y_COORDS\"\n")
 		autogenerated_variables_names.write("#define NEXT_CONTACTS_ID \"NEXT_CONTACTS_ID\"\n")
 		autogenerated_variables_names.write("#define DAY \"DAY\"\n")
 		autogenerated_variables_names.write("#define WEEK_DAY \"WEEK_DAY\"\n")
+		autogenerated_variables_names.write("#define PROPORTIONS \"PROPORTIONS\"\n")
+		autogenerated_variables_names.write("#define MEAN_INCUBATION_DAYS_DISTR \"MEAN_INCUBATION_DAYS_DISTR\"\n")
 		autogenerated_variables_names.write("#define MEAN_INCUBATION_DAYS \"MEAN_INCUBATION_DAYS\"\n")
+		autogenerated_variables_names.write("#define MEAN_INFECTION_DAYS_DISTR \"MEAN_INFECTION_DAYS_DISTR\"\n")
 		autogenerated_variables_names.write("#define MEAN_INFECTION_DAYS \"MEAN_INFECTION_DAYS\"\n")
+		autogenerated_variables_names.write("#define MEAN_END_OF_IMMUNIZATION_DAYS_DISTR \"MEAN_END_OF_IMMUNIZATION_DAYS_DISTR\"\n")
 		autogenerated_variables_names.write("#define MEAN_END_OF_IMMUNIZATION_DAYS \"MEAN_END_OF_IMMUNIZATION_DAYS\"\n")
+		autogenerated_variables_names.write("#define MEAN_FATALITY_DAYS_DISTR \"MEAN_FATALITY_DAYS_DISTR\"\n")
 		autogenerated_variables_names.write("#define MEAN_FATALITY_DAYS \"MEAN_FATALITY_DAYS\"\n")
 		autogenerated_variables_names.write("#define EXHALATION_MASK_EFFICACY \"EXHALATION_MASK_EFFICACY\"\n")
 		autogenerated_variables_names.write("#define INHALATION_MASK_EFFICACY \"INHALATION_MASK_EFFICACY\"\n")
@@ -1384,7 +1709,6 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 		autogenerated_variables_names.write("#define VIRUS_VARIANT_FACTOR \"VIRUS_VARIANT_FACTOR\"\n")
 		autogenerated_variables_names.write("#define DECAY_RATE \"DECAY_RATE\"\n")
 		autogenerated_variables_names.write("#define GRAVITATIONAL_SETTLING_RATE \"GRAVITATIONAL_SETTLING_RATE\"\n")
-		autogenerated_variables_names.write("#define STERILISATION \"STERILISATION\"\n")
 		autogenerated_variables_names.write("#define INHALATION_RATE_PURE \"INHALATION_RATE_PURE\"\n")
 		autogenerated_variables_names.write("#define RISK_CONST \"RISK_CONST\"\n")
 		autogenerated_variables_names.write("#define PERC_INF \"PERC_INF\"\n")
@@ -1392,6 +1716,11 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 		autogenerated_variables_names.write("#define RUN_IDX \"RUN_IDX\"\n\n")
 
 		autogenerated_variables_names.write("#define GRAPH_NODE \"graph_node\"\n")
+		autogenerated_variables_names.write("#define FINAL_X \"final_x\"\n")
+		autogenerated_variables_names.write("#define FINAL_Y \"final_y\"\n")
+		autogenerated_variables_names.write("#define FINAL_Z \"final_z\"\n")
+		autogenerated_variables_names.write("#define REQUEST_ID \"request_id\"\n")
+		autogenerated_variables_names.write("#define SUPPORT_TIME \"support_time\"\n")
 
 		if ensemble == "ON":
 			autogenerated_defines.write("#define ENSEMBLE\n\n")
@@ -1408,6 +1737,7 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 		autogenerated_defines.write("#define NUMBER_OF_AGENTS_WITHOUT_A_RATE " + str(agents_count) + "\n")
 		autogenerated_defines.write("#define NUMBER_OF_AGENTS_TYPES " + str(total_number_of_agents_types) + "\n")
 		autogenerated_defines.write("#define NUMBER_OF_AGENTS_TYPES_PLUS_1 " + str(total_number_of_agents_types+1) + "\n\n")
+		autogenerated_defines.write("#define NUMBER_OF_AGENTS_SUBTYPES " + str(max_number_of_agents_subtype) + "\n")
 		for agent, ID in pedestrian_names.items():
 			autogenerated_defines.write("#define " + str(agent.upper()) + " " + str(ID) + "\n")
 
@@ -1420,7 +1750,7 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 		for me in MapEncoding:
 			if me not in [MapEncoding.CORRIDOR, MapEncoding.INSIDEROOM, MapEncoding.DOOR, MapEncoding.CPOINT]:
 				autogenerated_defines.write("#define " + MapEncoding.to_str(me) + " " + str(me.value) + "\n")
-		
+
 		autogenerated_defines.write("\n")
 
 		autogenerated_defines.write("#define DISEASE_STATES " + str(len(compartments.keys())) + "\n")
@@ -1442,7 +1772,7 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 
 		autogenerated_defines.write("#define NUM_AREAS " + str(areas_len_flows) + "\n\n")
 
-		autogenerated_defines.write("#define YEXTERN " + str(int(entrance_y_coords)) + "\n\n")
+		autogenerated_defines.write("#define NUM_SPAWNROOM " + str(num_spawnroom) + "\n\n")
 
 		autogenerated_defines.write("#define MINOR 0\n")
 		autogenerated_defines.write("#define MAJOR 1\n\n")
@@ -1462,6 +1792,10 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 
 		autogenerated_defines.write("#define ACCOMPANIMENT_ONLY 0\n")
 		autogenerated_defines.write("#define ACCOMPANIMENT_AND_STAY 1\n\n")
+
+		autogenerated_defines.write("#define PROCEED_ALONE 0\n")
+		autogenerated_defines.write("#define SKIP_PIECE_OF_FLOW 1\n\n")
+		autogenerated_defines.write("#define SKIP_EVENT 2\n\n")
 
 		autogenerated_defines.write("#define NUM_COUNTERS " + str(num_counters) + "\n")
 		autogenerated_defines.write("#define COUNTERS_CREATED_AGENTS_WITH_RATE 0\n")
@@ -1489,7 +1823,9 @@ def generate_xml(input_file, random_seed, rooms, areas, pedestrian_names, agents
 		autogenerated_defines.write("#define PEDESTRIAN_VACCINATION_END_OF_IMMUNIZATION_DISTR_IDX 11\n")
 		autogenerated_defines.write("#define PEDESTRIAN_INFECTION_DISTR_IDX 12\n")
 		autogenerated_defines.write("#define PEDESTRIAN_FATALITY_DISTR_IDX 13\n")
-		autogenerated_defines.write("#define PEDESTRIAN_INCUBATION_DISTR_IDX 14\n\n")
+		autogenerated_defines.write("#define PEDESTRIAN_INCUBATION_DISTR_IDX 14\n")
+		autogenerated_defines.write("#define PEDESTRIAN_OFFSET_X_DISTR_IDX 15\n")
+		autogenerated_defines.write("#define PEDESTRIAN_OFFSET_Z_DISTR_IDX 16\n\n")
 
 		autogenerated_defines.write("#define HOST_UNIFORM_0_1_DISTR_IDX 0\n")
 		autogenerated_defines.write("#define HOST_RATE_DISTR_IDX 1\n")
@@ -1513,13 +1849,48 @@ def main():
 	num_counters = 5
 	y_offset = 10
 
+	path_to_dir = "f4f/" + args.dirname_experiment + "/"
 	files = os.listdir("f4f/" + args.dirname_experiment)
 	json_files = [file for file in files if file.endswith('.json')]
+	json_path = path_to_dir + json_files[0]
+	hash_storage_file = path_to_dir + ".last_compile_hash"
+
+    # Generate a unique "fingerprint" of the file content + mode flags
+	with open(json_path, "rb") as f:
+		current_hash = hashlib.md5((f.read().decode('utf-8', errors='ignore') + f"_{args.ensemble}_{args.checkpoint}").encode('utf-8')).hexdigest()
+
+    # Define your output dependencies
+	output_files = ["../src/autogenerated_variables_names.h", "../src/autogenerated_defines.h", "./resources/run_plan_vector.json" if args.ensemble == "ON" else "./resources/configuration_file.xml"]
+	all_outputs_exist = all(os.path.exists(f) and os.path.getsize(f) > 0 for f in output_files)
+
+    # Check if we can skip
+	if os.path.exists(hash_storage_file) and all_outputs_exist:
+		with open(hash_storage_file, "r") as f:
+			if f.read() == current_hash:
+				# JSON unchanged and headers exist. Skipping compilation
+                # We still need to load the JSON briefly to return the seed/prun
+				with open(json_path) as file:
+					WHOLEmodel = json.load(file)
+
+				seed = int(WHOLEmodel["starting"][0]["seed"])
+				nrun = int(WHOLEmodel["starting"][0]["nrun"])
+				prun = int(WHOLEmodel["starting"][0]["prun"]) if args.ensemble == "ON" else 1
+
+                # MANDATORY: Create the directories even if we skip compilation
+				create_directories(args.ensemble, args.dirname_experiment, seed, nrun)
+
+				return seed, prun
+    # --- END OF CACHE CHECK ---
+
+
 	with open("f4f/" + args.dirname_experiment + "/" + json_files[0]) as file:
 		WHOLEmodel = json.load(file)
 
+	nrun = int(WHOLEmodel["starting"][0]["nrun"])
 	seed = int(WHOLEmodel["starting"][0]["seed"])
 	step = int(WHOLEmodel["starting"][0]["step"])
+
+	create_directories(args.ensemble, args.dirname_experiment, seed, nrun)
 
 	rooms_info = obtain_rooms(WHOLEmodel)
 	canvas_dimensions = obtain_canvas_dimension(WHOLEmodel)
@@ -1531,7 +1902,6 @@ def main():
 
 	init_week_day = WHOLEmodel["starting"][0]["day"]
 	start_step_time = int(WHOLEmodel["starting"][0]["time"].split(":")[0]) * steps_in_a_hour + int(WHOLEmodel["starting"][0]["time"].split(":")[1]) * steps_in_a_minute
-	#start_step_time = 1 if start_step_time == 0 else start_step_time
 
 	days = int(WHOLEmodel["starting"][0]["simulation_days"])
 
@@ -1550,7 +1920,7 @@ def main():
 			types_IDs[name] = {"ID": ID, "RGB": (int(float(r)), int(float(g)), int(float(b)))}
 
 			autogenerated_variables_names.write("#define " + name.upper() + "_STRING \"" + name + "\"\n")
-		
+
 		autogenerated_variables_names.write("\n#define ROOM_AGENT_STRING \"room\"\n")
 		autogenerated_variables_names.write("#define FILLINGROOM_AGENT_STRING \"fillingroom\"\n\n")
 
@@ -1568,6 +1938,8 @@ def main():
 		with open("../src/autogenerated_defines.h", "w") as autogenerated_defines:
 			autogenerated_defines.write("#ifndef _AUTOGENERATED_DEFINES_CUH_\n")
 			autogenerated_defines.write("#define _AUTOGENERATED_DEFINES_CUH_\n\n")
+
+			autogenerated_defines.write("#define RADIUS " + str(WHOLEmodel["virus_parameters"][0]["radius"]) + "\n")
 
 			autogenerated_defines.write("#define NUM_ROOMS_OBJ_TYPES 2\n")
 			autogenerated_defines.write("#define ROOMS {\"room\", \"fillingroom\"}\n\n")
@@ -1602,7 +1974,12 @@ def main():
 				prun = 1
 
 			pedestrian_names = dict()
+			initial_agent_order = dict()
+
 			agents = WHOLEmodel["agents"]
+			for agent_name, _ in agents.items():
+				initial_agent_order[agent_name] = len(initial_agent_order.keys())
+
 			filtered_agents_time_window = {agent: details for agent, details in agents.items() if details['entry_type'][0] == 'Time window'}
 			filtered_agents_daily_rate = {agent: details for agent, details in agents.items() if details['entry_type'][0] == 'Daily Rate'}
 			agents = filtered_agents_time_window | filtered_agents_daily_rate
@@ -1611,14 +1988,17 @@ def main():
 
 			environment_dimensions = (int(canvas_dimensions["x"]), (len(floors_IDs) + 1) * y_offset, int(canvas_dimensions["z"]))
 
-			generate_xml(input_file, seed, rooms_info, areas, pedestrian_names, agents, args.ensemble, args.checkpoint,
+			generate_xml(input_file, seed, rooms_info, areas, initial_agent_order, pedestrian_names, agents, args.ensemble, args.checkpoint,
 						environment_dimensions, y_offset, args.dirname_experiment + "/",
 						WHOLEmodel,	autogenerated_defines, autogenerated_variables_names, days, floors_IDs, types_IDs,
-						steps_in_a_day, steps_in_a_hour, steps_in_a_minute, init_week_day, start_step_time, num_counters)
+						steps_in_a_day, steps_in_a_hour, steps_in_a_minute, init_week_day, num_counters, step)
 
 			autogenerated_defines.write("#endif //_AUTOGENERATED_DEFINES_CUH_\n")
 
 		autogenerated_variables_names.write("#endif //_AUTOGENERATED_VARIABLES_NAMES_CUH_\n")
+
+	with open(hash_storage_file, "w") as f:
+		f.write(current_hash)
 
 	return seed, prun
 

@@ -7,7 +7,7 @@ def CreateMapEncoding(dirname_experiment):
 	json_files = [file for file in files if file.endswith('.json')]
 	with open(dirname_experiment + json_files[0]) as f:
 		WHOLEmodel = json.load(f)
-	
+
 	types = WHOLEmodel["types"]
 	types_IDs = {}
 
