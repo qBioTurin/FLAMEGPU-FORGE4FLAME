@@ -1,3 +1,20 @@
+# Forge4Flame (F4F)
+
+<p align="center">
+  <img src="./resources/icon/F4Ficon.png" alt="F4F Logo" width="300">
+</p>
+
+Forge4Flame (F4F) is a user-friendly R Shiny dashboard designed to streamline the creation of FLAME GPU 2 [1, 2] ABMs, automatically generating the necessary code. With its intuitive interface, users can easily define key components, including the model’s environment, the agents interacting within it, the disease model, and other essential elements for agent-based simulations.
+
+See <a href="https://github.com/qBioTurin/FORGE4FLAME/blob/main/UserGuide.pdf">user guide</a> for more information. For up-to-date installation instructions, see the sections below.
+
+# Branches
+F4F is available in two versions, corresponding to the two branches of the repository: version 1 accompanies the original published paper; version 2 is the current development branch and is the paper under review.
+
+• **Version 1 of F4F** — branch **f4fv1.0** · published paper <a href="https://www.sciencedirect.com/science/article/pii/S1569190X25001406">here</a>. The **School** branch can be used to reproduce the paper's results.
+
+• **Version 2 of F4F** — branch **main** · paper under review
+
 # How to download
 ## FLAMEGPU2 
 To install FLAME GPU 2 dependencies, refer to the official documentation [here](https://github.com/FLAMEGPU/FLAMEGPU2).
@@ -31,7 +48,7 @@ docker pull qbioturin/flamegpu2
 
 ## Slurm
 To run FLAME GPU 2 simulations on an HPC system, the user must install Slurm on it (more information [here](https://slurm.schedmd.com/quickstart_admin.html)). Generally, Docker cannot be used on HPC systems due to privacy concerns. Therefore, the user must install all necessary FLAME GPU 2 dependencies on the user's system before running simulations.
-However, on HPC4AI [1] (more information [here](https://hpc4ai.unito.it/documentation/)), FLAME GPU 2 can also be executed using Docker, thanks to a tool that addresses privacy concerns.
+However, on HPC4AI [3] (more information [here](https://hpc4ai.unito.it/documentation/)), FLAME GPU 2 can also be executed using Docker, thanks to a tool that addresses privacy concerns.
 
 # How to Run
 ## Without docker
@@ -137,7 +154,7 @@ In this script, the user can define a set of partitions, reservations, GPUs, and
 - `GRES` determines the name of the GPUs.
 - `MODEL_NAMES` specifies the names of the models to run, which must correspond to the folder names within `FLAMEGPU-FORGE4FLAME/resources/f4f`.
 
-Specifically, we run the experiments presented in the main document using Slurm on HPC4AI [1] (more information [here](https://hpc4ai.unito.it/documentation/)).
+Specifically, we run the experiments presented in the main document using Slurm on HPC4AI [3] (more information [here](https://hpc4ai.unito.it/documentation/)).
 
 ## How to reproduce the results
 To reproduce the results presented in the main document---comparing FLAME GPU 2 and NetLogo using the ITP and the alert scenarios---run the following Bash commands (note that this process may take time, especially for NetLogo):
@@ -168,11 +185,21 @@ Infectious Disease Spread. Available at SSRN: http://dx.doi.org/10.2139/ssrn.519
 ```
 
 # References
-- [1] Marco Aldinucci et al. “HPC4AI: an AI-on-demand federated platform endeavour”. In: Proceedings of the 15th ACM International Conference on Computing Frontiers. 2018, pp. 279–286.
+- [1] Paul Richmond et al. “FLAME GPU 2: A framework for flexible and performant agent based simulation on GPUs”. In: Software: Practice and Experience (2023). doi: https://doi.org/10.1002/spe.3207.
+
+- [2] Paul Richmond et al. FLAME GPU. Version 2.0.0-rc. Dec. 2022. doi: 10.5281/zenodo.7434228. url: https://doi.org/10.5281/zenodo.7434228.
+
+- [3] Marco Aldinucci et al. “HPC4AI: an AI-on-demand federated platform endeavour”. In: Proceedings of the 15th ACM International Conference on Computing Frontiers. 2018, pp. 279–286.
+
+<p align="center">
+  <a href="https://qbio.di.unito.it/">
+    <img src="./resources/icon/Logo_QBio.png" alt="QBio Logo" width="200">
+  </a>
+</p>
 
 ## COPYRIGHT AND LICENSE
 Copyright _Daniele Baccega, Irene Terrone, Peter Heywood, Robert Chisholm, Paul Richmond, Sandro Gepiro Contaldo, Lorenzo Bosio, Simone Pernice, Marco Beccuti_
 
-![CC BY-NC-SA 3.0](http://ccl.northwestern.edu/images/creativecommons/byncsa.png)
+![CC BY-NC-SA 3.0](https://ccl.northwestern.edu/images/creativecommons/byncsa.png)
 
 This work is licensed under the Creative Commons Attribution-NonCommercial-ShareAlike 3.0 License. To view a copy of this license, visit https://creativecommons.org/licenses/by-nc-sa/3.0/ or send a letter to Creative Commons, 559 Nathan Abbott Way, Stanford, California 94305, USA.
