@@ -6,16 +6,25 @@
 
 Forge4Flame (F4F) is a user-friendly R Shiny dashboard designed to streamline the creation of FLAME GPU 2 [1, 2] ABMs, automatically generating the necessary code. With its intuitive interface, users can easily define key components, including the model’s environment, the agents interacting within it, the disease model, and other essential elements for agent-based simulations.
 
-See <a href="https://github.com/qBioTurin/FORGE4FLAME/blob/main/UserGuide.pdf">user guide</a> for more information. For up-to-date installation instructions, see the sections below.
+See the [version 1 user guide](https://github.com/qBioTurin/FORGE4FLAME/blob/f4fv1.0/UserGuide.pdf) for more information. For installation instructions, see the sections below.
 
 # Branches
-F4F is available in two versions, corresponding to the two branches of the repository: version 1 accompanies the original published paper; version 2 is the current development branch and is the paper under review.
+This README describes the **F4F version 1** simulator on the `f4fv1.0` branch.
 
-• **Version 1 of F4F** — branch **f4fv1.0** · published paper <a href="https://www.sciencedirect.com/science/article/pii/S1569190X25001406">here</a>. The **School** branch can be used to reproduce the paper's results.
+• **Version 1** — [`f4fv1.0`](https://github.com/qBioTurin/FLAMEGPU-FORGE4FLAME/tree/f4fv1.0), accompanying the [published paper](https://doi.org/10.1016/j.simpat.2025.103205). Use the `School` branch to reproduce its results.
 
-• **Version 2 of F4F** — branch **main** · paper under review
+• **Version 2** — [`main`](https://github.com/qBioTurin/FORGE4FLAME/tree/main), paper under review.
 
 # How to download
+Clone the version 1 simulator directly:
+
+```bash
+git clone --branch f4fv1.0 https://github.com/qBioTurin/FLAMEGPU-FORGE4FLAME.git
+cd FLAMEGPU-FORGE4FLAME
+```
+
+Alternatively, clone the F4F version 1 repository with `--recurse-submodules` to obtain its pinned simulator revision.
+
 ## FLAMEGPU2 
 To install FLAME GPU 2 dependencies, refer to the official documentation [here](https://github.com/FLAMEGPU/FLAMEGPU2).
 
@@ -40,7 +49,7 @@ sudo usermod -aG docker $USER
 • Log out and log back in so that group membership is re-evaluated.
 
 Additionally, the user must have the NVIDIA driver (installation instructions can be found [here](https://www.nvidia.com/en-us/drivers/)) and the NVIDIA container toolkit (installation instructions can be found [here](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)) installed.
-To download the Docker images, run the following Bash commands:
+The following command pulls the floating `latest` image, which is not tied to `f4fv1.0`. Verify that the image contains version 1 before using it:
 
 ```
 docker pull qbioturin/flamegpu2
@@ -104,7 +113,7 @@ In particular, `/Absolute/Path/To/The/Directory/With/The/Model/NameOfTheModel` r
 directory named `NameOfTheModel` inside the Docker (in `FLAMEGPU-FORGE4FLAME/resources/f4f`). Results will be saved in a directory named `results/NameOfTheModel` within the current directory. The user must replace the directory name containing the model with `NameOfTheModel`.
 
 ## Docker Compose
-To use the Docker Compose, the user must download the YAML file [here](https://github.com/qBioTurin/FORGE4FLAME/blob/main/inst/Compose/docker-compose.yml). To start both F4F and FLAME GPU 2 containers, navigate to the directory containing the YAML file and run the following Bash command (if running on a server, ensure that port 3839 is exposed and accessible via http://<server-hostname>:3839; if running locally, access to http://localhost:3839):
+Download the version 1 Docker Compose YAML file [here](https://github.com/qBioTurin/FORGE4FLAME/blob/f4fv1.0/inst/Compose/docker-compose.yml). It uses the floating `latest` images, so verify that both images contain version 1 before starting. From the directory containing the YAML file, run the following command (if running on a server, ensure that port 3839 is exposed and accessible via http://<server-hostname>:3839; if running locally, access http://localhost:3839):
 ```
 docker compose up -d --build
 ```
