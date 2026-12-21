@@ -1,5 +1,13 @@
 #!/bin/bash
 
+# Let Shiny reject outdated simulator images before they change results.
+if [ "${1:-}" = "--f4f-sensitivity-api-version" ]; then
+  echo "1"
+  exit 0
+fi
+
+set -e
+
 : '
   FLAMEGPU2 Agent-Based Model
 
@@ -13,14 +21,14 @@
       -ob     or --only_build:      build the model without execute it
       -g      or --debug:           execute the simulation with debug
       -c      or --clean:           clean files and directories
+      -resdir or --results_dir:     directory where results will be copied
+      -subdir or --substitute_dir:  replace existing results without prompting
 
   Authors: Daniele Baccega, Irene Terrone, Simone Pernice'
 
 bash drivers_check.sh
-if [ $? -eq 1 ];
-then
-  exit 1
-fi
+exec 9>"/tmp/FORGE4FLAME-build-${UID}.lock"
+flock 9
 
 
 # Default values for input parameters
@@ -72,6 +80,8 @@ while [[ $# -gt 0 ]]; do
       printf "        -ob     or --only_build:      build the model without execute it (default: OFF; possible values: ON, OFF)\n"
       printf "        -g      or --debug:           execute the simulation with debug (default: OFF; possible values: ON, OFF)\n"
       printf "        -c      or --clean:           clean old files and directories (default: OFF; possible values: ON, OFF)\n"
+      printf "        -resdir or --results_dir:     directory where results will be copied\n"
+      printf "        -subdir or --substitute_dir:  replace existing results without prompting (ON or OFF)\n"
       exit 1
       ;;
     -*|--*)
@@ -90,10 +100,68 @@ set -- "${POSITIONAL_ARGS[@]}"  # Restore positional parameters
 DIR="resources/f4f/$EXPERIMENT_DIR"
 
 # Check if the directory exists
-if [ ! -d "$DIR" ]; then
+if [[ ! "$EXPERIMENT_DIR" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ||
+      "$EXPERIMENT_DIR" = */ || "/$EXPERIMENT_DIR/" = *"/../"* ||
+      "/$EXPERIMENT_DIR/" = *"/./"* ]] || [ ! -d "$DIR" ]; then
     echo "❌ Error: Directory $DIR does not exist."
     exit 1
 fi
+
+if [ ! -f "$DIR/scenarios.csv" ]; then
+  echo "❌ Error: $DIR/scenarios.csv does not exist."
+  exit 1
+fi
+
+scenarios=()
+declare -A seen_scenarios
+while IFS=, read -r col1 _ || [[ -n "$col1" ]]; do
+  file="${col1//\"/}"
+  scenario="${file%.json}"
+  if [[ "$file" != *.json || ! "$scenario" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] ||
+     [ ! -f "$DIR/$scenario/$file" ]; then
+    echo "❌ Error: Invalid or missing sensitivity scenario: $file"
+    exit 1
+  fi
+  if [ "${seen_scenarios[$scenario]+present}" ]; then
+    echo "❌ Error: Duplicate sensitivity scenario: $file"
+    exit 1
+  fi
+  seen_scenarios["$scenario"]=1
+  scenarios+=("$scenario")
+done < <(tail -n +2 "$DIR/scenarios.csv")
+
+if [ "${#scenarios[@]}" -eq 0 ]; then
+  echo "❌ Error: The sensitivity batch contains no scenarios."
+  exit 1
+fi
+
+confirm_replace() {
+  if [ "$SUBSTITUTE_DIR" = "ON" ]; then return 0; fi
+  read -r -p "The directory '$1' already exists. Do you want to replace it? (y/n): " response </dev/tty
+  [ "$response" = "y" ]
+}
+
+batch_results="results/$EXPERIMENT_DIR"
+if [ -L "$batch_results" ] || { [ -e "$batch_results" ] && [ ! -d "$batch_results" ]; }; then
+  echo "❌ Error: Cannot replace non-directory or symbolic link $batch_results."
+  exit 1
+fi
+source_path=$(realpath -m "$DIR")
+batch_path=$(realpath -m "$batch_results")
+case "$source_path/" in
+  "$batch_path/"*) echo "❌ Error: Results overlap the scenarios."; exit 1 ;;
+esac
+case "$batch_path/" in
+  "$source_path/"*) echo "❌ Error: Results overlap the scenarios."; exit 1 ;;
+esac
+if [ -e "$batch_results" ]; then
+  if ! confirm_replace "$batch_results"; then
+    echo "Operation canceled. The existing directory was not replaced."
+    exit 1
+  fi
+  rm -rf -- "$batch_results"
+fi
+mkdir -p "$batch_results"
 
 if [ ! -d flamegpu2 ];
 then
@@ -109,68 +177,61 @@ then
   bash clean.sh
 fi
 
-COMPILED=0
+for SENSITIVITY_DIR in "${scenarios[@]}"; do
+    echo "Running sensitivity scenario: $EXPERIMENT_DIR/$SENSITIVITY_DIR"
+    # Generate the configuration file to give in input to the ABM model
+    if ! WHOLE_OUTPUT="$(bash -e generate_configuration.sh -e ON -expdir "$EXPERIMENT_DIR/$SENSITIVITY_DIR" 2>&1)"; then
+        echo "Error generating configuration: $WHOLE_OUTPUT"
+        exit 1
+    fi
+    if [[ ! "$WHOLE_OUTPUT" =~ ^[0-9]+[[:space:]]+[0-9]+[[:space:]]*$ ]]; then
+        echo "Error: Expected seed and parallel-run count. Output: $WHOLE_OUTPUT"
+        exit 1
+    fi
+    read -r SEED PARALLEL_RUN <<< "$WHOLE_OUTPUT"
+    echo "$SEED" > "$batch_results/$SENSITIVITY_DIR/seed.txt"
+    bash -e build.sh -cps OFF -g "$DEBUG" -v OFF
 
-while IFS=, read -r col1 _ || [[ -n "$col1" ]]; do
+    if [ "$ONLY_BUILD" = "OFF" ];
+      then
+      # Run the model
+      bash -e run.sh -expdir "$EXPERIMENT_DIR/$SENSITIVITY_DIR" -prun "$PARALLEL_RUN" -v OFF -e ON
+    fi
+done
 
-    file="${col1//\"/}";
-    SENSITIVITY_DIR="${file%.json}"
+if [ -f /.dockerenv ]; then
+  destination="flamegpu2_results/results"
+elif [ "$RESULTS_DIR" != "results" ]; then
+  destination="$RESULTS_DIR/results"
+else
+  destination=""
+fi
 
-    DIR_PATH="results/$EXPERIMENT_DIR/$SENSITIVITY_DIR"
-
-    if [ -d "$DIR_PATH" ]; then
-      read -p "The directory '$DIR_PATH' already exists. Do you want to replace it? (y/n): " response </dev/tty
-      if [ "$response" == "y" ] || [ $SUBSTITUTE_DIR == "ON" ]; then
-        rm -rf "$DIR_PATH"  # Remove the directory and its contents
-        mkdir -p "$DIR_PATH"  # Recreate the directory
-        echo "The directory '$DIR_PATH' has been replaced."
-      else
+if [ -n "$destination" ]; then
+  target="$destination/$EXPERIMENT_DIR"
+  source_path=$(realpath -m "$DIR")
+  target_path=$(realpath -m "$target")
+  case "$source_path/" in
+    "$target_path/"*) echo "❌ Error: Results destination overlaps the scenarios."; exit 1 ;;
+  esac
+  case "$target_path/" in
+    "$source_path/"*) echo "❌ Error: Results destination overlaps the scenarios."; exit 1 ;;
+  esac
+  if [ "$target_path" != "$(realpath -m "$batch_results")" ]; then
+    if [ -L "$target" ] || { [ -e "$target" ] && [ ! -d "$target" ]; }; then
+      echo "❌ Error: Cannot replace non-directory or symbolic link $target."
+      exit 1
+    fi
+    if [ -e "$target" ]; then
+      if ! confirm_replace "$target"; then
         echo "Operation canceled. The existing directory was not replaced."
         exit 1
       fi
+      rm -rf -- "$target"
     fi
-
-    # # Generate the configuration file to give in input to the ABM model
-    WHOLE_OUTPUT="$(bash generate_configuration.sh -e ON -expdir $EXPERIMENT_DIR/$SENSITIVITY_DIR 2>&1)"
-
-    # Count the number of words in WHOLE_OUTPUT
-    WORD_COUNT=$(echo "$WHOLE_OUTPUT" | wc -w)
-
-    # Check if exactly two values are present
-    if [ "$WORD_COUNT" -ne 2 ]; then
-        echo "Error: Expected 2 values in WHOLE_OUTPUT, but got $WORD_COUNT."
-        echo "Output: $WHOLE_OUTPUT"
-        exit 1
-    fi
-
-    SEED="$(echo "$WHOLE_OUTPUT" | cut -d' ' -f1)"
-    PARALLEL_RUN="$(echo "$WHOLE_OUTPUT" | cut -d' ' -f2)"
-
-    echo $SEED > results/$EXPERIMENT_DIR/$SENSITIVITY_DIR/seed.txt
-
-    if [ "$COMPILED" -eq 0 ]; then
-        # Build the model
-        bash build.sh -cps OFF -g $DEBUG -v OFF
-
-        COMPILED=1
-    fi
-
-    if [ $ONLY_BUILD == "OFF" ];
-      then
-      # Run the model
-      bash run.sh -expdir $EXPERIMENT_DIR/$SENSITIVITY_DIR -prun $PARALLEL_RUN -v OFF -e ON
-    fi
-
-done < <(tail -n +2 resources/f4f/$EXPERIMENT_DIR/scenarios.csv)
-
-
-if [ -f /.dockerenv ]; then
-  cp -r results flamegpu2_results
-  chmod -R 777 flamegpu2_results/results
-else
-  if [ "$RESULTS_DIR" != "results" ]; then
-    cp -r results $RESULTS_DIR
-    chmod -R 777 $RESULTS_DIR/results
+    mkdir -p "$(dirname "$target")"
+    cp -R "$batch_results" "$target"
+    chmod -R 777 "$target"
   fi
 fi
 
