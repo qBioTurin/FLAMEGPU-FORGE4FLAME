@@ -76,18 +76,23 @@ To run FLAME GPU 2 without using Docker, run the following Bash command:
 
 #############################################################
 
+# Executing sensitivity analysis :
+
+./abm_sensitivity_ensemble.sh -expdir NameOfTheModel
+
+#############################################################
+
 # Visualize the helper:
 
 ./abm.sh -h
 ./abm_ensemble.sh -h
-
+./abm_sensitivity_ensemble.sh -h
 ```
 
-In particular, `NameOfTheModel` must be the name of the desired model and must correspond to a directory within `FLAMEGPU-FORGE4FLAME/resources/f4f` that contains both a JSON file and an RDs file. Results will be saved in `FLAMEGPU-FORGE4FLAME/results/NameOfTheModel`.
+In particular, `NameOfTheModel` must be the name of the desired model and must correspond to a directory within `FLAMEGPU-FORGE4FLAME/resources/f4f` that contains both a JSON file and an RDs file. For sensitivity analysis, the directory should contain the unzipped directory downloaded through F4F. Results will be saved in `FLAMEGPU-FORGE4FLAME/results/NameOfTheModel`.
 
 ## With docker
 To run FLAME GPU 2 using Docker, run the following Bash commands:
-
 ```
 # Executing a single run without using the FLAMEGPU2 3D visualization :
 
@@ -98,9 +103,15 @@ docker run --user $UID:$UID --rm --gpus all --runtime nvidia -v /Absolute/Path/T
 
 docker run --user $UID:$UID --rm --gpus all --runtime nvidia -v /Absolute/Path/To/The/Directory/With/The/Model/NameOfTheModel:/home/docker/flamegpu2/FLAMEGPU-FORGE4FLAME/resources/f4f/NameOfTheModel -v $(pwd):/home/docker/flamegpu2/FLAMEGPU-FORGE4FLAME/flamegpu2_results
 qbioturin/flamegpu2:v2.0 /usr/bin/bash -c "/home/docker/flamegpu2/FLAMEGPU-FORGE4FLAME/abm_ensemble.sh -expdir NameOfTheModel"
+
+#############################################################
+# Executing sensitivity analysis:
+
+docker run --user $UID:$UID --rm --gpus all --runtime nvidia -v /Absolute/Path/To/The/Directory/With/The/Model/NameOfTheModel:/home/docker/flamegpu2/FLAMEGPU-FORGE4FLAME/resources/f4f/NameOfTheModel -v $(pwd):/home/docker/flamegpu2/FLAMEGPU-FORGE4FLAME/flamegpu2_results
+qbioturin/flamegpu2:v2.0 /usr/bin/bash -c "/home/docker/flamegpu2/FLAMEGPU-FORGE4FLAME/abm_sensitivity_ensemble.sh -expdir NameOfTheModel"
 ```
 
-In particular, `/Absolute/Path/To/The/Directory/With/The/Model/NameOfTheModel` represents the absolute path to the local directory that contains the model to run (the JSON and the RDs files). These files will be saved in a
+In particular, `/Absolute/Path/To/The/Directory/With/The/Model/NameOfTheModel` represents the absolute path to the local directory that contains the model to run (the JSON and the RDs files). For sensitivity analysis, the directory should contain the unzipped directory downloaded through F4F. These files will be saved in a
 directory named `NameOfTheModel` inside the Docker (in `FLAMEGPU-FORGE4FLAME/resources/f4f`). Results will be saved in a directory named `results/NameOfTheModel` within the current directory. The user must replace the directory name containing the model with `NameOfTheModel`.
 
 ## Docker Compose
@@ -154,7 +165,7 @@ In this script, the user can define a set of partitions, reservations, GPUs, and
 - `GRES` determines the name of the GPUs.
 - `MODEL_NAMES` specifies the names of the models to run, which must correspond to the folder names within `FLAMEGPU-FORGE4FLAME/resources/f4f`.
 
-Specifically, we run the experiments presented in the main document using Slurm on HPC4AI [3] (more information [here](https://hpc4ai.unito.it/documentation/)).
+In the above script, we used `./abm_ensemble.sh -expdir ${MODEL_NAMES[$i]}` but the user can also run `./abm_sensitivity_ensemble.sh -expdir ${MODEL_NAMES[$i]}`. Specifically, we run the experiments presented in the main document using Slurm on HPC4AI [1] (more information [here](https://hpc4ai.unito.it/documentation/)).
 
 ## How to reproduce the results
 To reproduce the results presented in the main document---comparing FLAME GPU 2 and NetLogo using the ITP and the alert scenarios---run the following Bash commands (note that this process may take time, especially for NetLogo):
